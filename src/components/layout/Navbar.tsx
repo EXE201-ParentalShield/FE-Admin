@@ -24,11 +24,11 @@ export const Navbar = () => {
     <nav className="sticky top-0 z-50 w-full border-b border-border bg-card/95 backdrop-blur supports-[backdrop-filter]:bg-card/60">
       <div className="flex h-16 items-center justify-between px-6">
         <div className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-gradient-to-br from-primary to-primary-glow">
-            <Shield className="h-6 w-6 text-primary-foreground" />
+          <div className="flex h-10 w-10 items-center justify-center rounded-lg overflow-hidden bg-white shadow-md">
+            <img src="/logo.png" alt="Shield Family Admin" className="h-full w-full object-cover" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-foreground">Parental Shield Admin</h1>
+            <h1 className="text-xl font-bold text-foreground">Shield Family Admin</h1>
             <p className="text-xs text-muted-foreground">Quản trị hệ thống - GuardianTech</p>
           </div>
         </div>

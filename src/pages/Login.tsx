@@ -64,12 +64,12 @@ const Login = () => {
     <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-primary/10 via-background to-secondary/10">
       <div className="w-full max-w-md space-y-8 rounded-2xl bg-card p-10 shadow-elevated">
         <div className="flex flex-col items-center">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-primary to-primary-glow shadow-lg">
-            <Shield className="h-9 w-9 text-primary-foreground" />
+          <div className="flex h-20 w-20 items-center justify-center rounded-2xl overflow-hidden bg-white shadow-lg">
+            <img src="/logo.png" alt="Shield Family Admin" className="h-full w-full object-contain" />
           </div>
-          <h2 className="mt-6 text-3xl font-bold text-foreground">Parental Shield</h2>
+          <h2 className="mt-6 text-3xl font-bold text-foreground">Shield Family Admin</h2>
           <p className="mt-2 text-sm text-muted-foreground">
-            Đăng nhập để quản trị hệ thống Parental Shield
+            Đăng nhập để quản trị hệ thống Shield Family
           </p>
         </div>
 
