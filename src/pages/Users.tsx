@@ -1,326 +1,864 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
-import { Search, Filter, MoreVertical, Building2, Users as UsersIcon, Baby } from "lucide-react";
-import { useState } from "react";
+import {
+  Search, Filter, MoreVertical, Building2, Users as UsersIcon, Baby,
+  Loader2, X, CheckCircle2, AlertCircle, Eye, EyeOff, UserPlus,
+  Trash2, Pencil, RotateCcw, ShieldCheck,
+} from "lucide-react";
+import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
+import { userService, UserRole, UserRoleMap, type User } from "@/services/userService";
+import { useToast } from "@/hooks/use-toast";
 
 type TabType = "organizations" | "parents" | "children";
 
+const getRoleLabel = (role: string): string =>
+  UserRoleMap[role as keyof typeof UserRoleMap] ?? "Unknown";
+
+const getRoleStyle = (role: string): string => {
+  switch (role) {
+    case UserRole.Admin:  return "bg-purple-100 text-purple-700 border border-purple-200";
+    case UserRole.Parent: return "bg-blue-100 text-blue-700 border border-blue-200";
+    case UserRole.Child:  return "bg-emerald-100 text-emerald-700 border border-emerald-200";
+    default:              return "bg-gray-100 text-gray-700 border border-gray-200";
+  }
+};
+
+const formatDate = (dateStr?: string) => {
+  if (!dateStr) return "N/A";
+  const date = new Date(dateStr);
+  if (isNaN(date.getTime())) return "N/A";
+  return date.toLocaleDateString("vi-VN");
+};
+
+// ─── Animated Modal Wrapper ────────────────────────────────────────────────
+const Modal = ({
+  open, onClose, children, maxWidth = "max-w-2xl",
+}: {
+  open: boolean; onClose: () => void; children: React.ReactNode; maxWidth?: string;
+}) => {
+  const [visible, setVisible] = useState(false);
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setMounted(true);
+      requestAnimationFrame(() => requestAnimationFrame(() => setVisible(true)));
+    } else {
+      setVisible(false);
+      const t = setTimeout(() => setMounted(false), 250);
+      return () => clearTimeout(t);
+    }
+  }, [open]);
+
+  if (!mounted) return null;
+
+  return (
+    <div
+      className={cn(
+        "fixed inset-0 z-50 flex items-center justify-center p-4 transition-all duration-[250ms]",
+        visible ? "bg-black/50 backdrop-blur-sm" : "bg-black/0"
+      )}
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className={cn(
+        "bg-card rounded-2xl shadow-2xl border border-border w-full max-h-[90vh] overflow-y-auto transition-all duration-[250ms]",
+        maxWidth,
+        visible ? "opacity-100 scale-100 translate-y-0" : "opacity-0 scale-95 translate-y-4"
+      )}>
+        {children}
+      </div>
+    </div>
+  );
+};
+
+// ─── Success Modal ─────────────────────────────────────────────────────────
+type SuccessType = "success" | "delete" | "restore";
+
+const SUCCESS_CONFIG: Record<SuccessType, {
+  bg: string; border: string; iconBg: string; iconColor: string; pingColor: string;
+  icon: React.ElementType; barColor: string; titleColor: string; descColor: string; btnClass: string;
+}> = {
+  success: {
+    bg: "bg-emerald-50", border: "border-emerald-200",
+    iconBg: "bg-emerald-100", iconColor: "text-emerald-600", pingColor: "bg-emerald-200",
+    icon: CheckCircle2, barColor: "bg-emerald-500",
+    titleColor: "text-emerald-900", descColor: "text-emerald-700",
+    btnClass: "border-emerald-300 hover:bg-emerald-100 text-emerald-800",
+  },
+  delete: {
+    bg: "bg-red-50", border: "border-red-200",
+    iconBg: "bg-red-100", iconColor: "text-red-600", pingColor: "bg-red-200",
+    icon: Trash2, barColor: "bg-red-500",
+    titleColor: "text-red-900", descColor: "text-red-700",
+    btnClass: "border-red-300 hover:bg-red-100 text-red-800",
+  },
+  restore: {
+    bg: "bg-blue-50", border: "border-blue-200",
+    iconBg: "bg-blue-100", iconColor: "text-blue-600", pingColor: "bg-blue-200",
+    icon: RotateCcw, barColor: "bg-blue-500",
+    titleColor: "text-blue-900", descColor: "text-blue-700",
+    btnClass: "border-blue-300 hover:bg-blue-100 text-blue-800",
+  },
+};
+
+const SuccessModal = ({
+  open, onClose, title, description, type = "success",
+}: {
+  open: boolean; onClose: () => void; title: string; description?: string; type?: SuccessType;
+}) => {
+  // Auto-close after 2.8s
+  useEffect(() => {
+    if (!open) return;
+    const t = setTimeout(onClose, 2800);
+    return () => clearTimeout(t);
+  }, [open]);
+
+  const cfg = SUCCESS_CONFIG[type];
+  const Icon = cfg.icon;
+
+  return (
+    <Modal open={open} onClose={onClose} maxWidth="max-w-xs">
+      <div className={cn("rounded-2xl overflow-hidden border", cfg.bg, cfg.border)}>
+        {/* Auto-close progress bar */}
+        <div className="h-1 w-full bg-black/10 overflow-hidden">
+          {open && (
+            <div
+              className={cn("h-full w-full origin-left", cfg.barColor)}
+              style={{ animation: "progress-shrink 2.8s linear forwards" }}
+            />
+          )}
+        </div>
+
+        <div className="px-7 pt-8 pb-7 flex flex-col items-center text-center gap-5">
+          {/* Pulsing icon */}
+          <div className="relative flex items-center justify-center w-20 h-20">
+            <div className={cn("absolute inset-0 rounded-full animate-ping opacity-30", cfg.pingColor)} />
+            <div className={cn("absolute inset-2 rounded-full animate-ping opacity-20 animation-delay-150", cfg.pingColor)} />
+            <div className={cn("relative h-16 w-16 rounded-full flex items-center justify-center shadow-md", cfg.iconBg)}>
+              <Icon className={cn("h-8 w-8", cfg.iconColor)} strokeWidth={2} />
+            </div>
+          </div>
+
+          {/* Text */}
+          <div className="space-y-1.5">
+            <h3 className={cn("text-lg font-bold tracking-tight", cfg.titleColor)}>{title}</h3>
+            {description && (
+              <p className={cn("text-sm leading-relaxed", cfg.descColor)}>{description}</p>
+            )}
+          </div>
+
+          {/* Close button */}
+          <button
+            onClick={onClose}
+            className={cn(
+              "px-6 py-2 rounded-xl text-sm font-medium border transition-colors bg-white/70 backdrop-blur-sm",
+              cfg.btnClass
+            )}
+          >
+            Đóng
+          </button>
+        </div>
+      </div>
+
+      <style>{`
+        @keyframes progress-shrink {
+          from { transform: scaleX(1); }
+          to   { transform: scaleX(0); }
+        }
+        .animation-delay-150 { animation-delay: 150ms; }
+      `}</style>
+    </Modal>
+  );
+};
+
+// ─── Field with inline validation ─────────────────────────────────────────
+const Field = ({ label, required, error, children }: {
+  label: string; required?: boolean; error?: string; children: React.ReactNode;
+}) => (
+  <div className="flex flex-col gap-1">
+    <label className="text-sm font-medium text-foreground">
+      {label}{required && <span className="text-destructive ml-0.5">*</span>}
+    </label>
+    {children}
+    {error && (
+      <p className="flex items-center gap-1 text-xs text-destructive animate-in slide-in-from-top-1 duration-200">
+        <AlertCircle className="h-3 w-3 shrink-0" />{error}
+      </p>
+    )}
+  </div>
+);
+
+const inputBase = "w-full px-3 py-2 border rounded-lg focus:outline-none focus:ring-2 focus:ring-ring bg-background text-foreground transition-colors";
+const inputClass = (error?: string) => cn(inputBase, error ? "border-destructive focus:ring-destructive/30" : "border-input");
+
+// ─── Password Input ────────────────────────────────────────────────────────
+const PasswordInput = ({ value, onChange, placeholder, error }: {
+  value: string; onChange: (v: string) => void; placeholder?: string; error?: string;
+}) => {
+  const [show, setShow] = useState(false);
+  return (
+    <div className="relative">
+      <input type={show ? "text" : "password"} value={value}
+        onChange={(e) => onChange(e.target.value)} placeholder={placeholder}
+        className={cn(inputClass(error), "pr-10")}
+      />
+      <button type="button" tabIndex={-1} onClick={() => setShow(s => !s)}
+        className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+      >
+        {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+      </button>
+    </div>
+  );
+};
+
+// ─── Password Strength ─────────────────────────────────────────────────────
+const PasswordStrength = ({ password }: { password: string }) => {
+  if (!password) return null;
+  const checks = [password.length >= 6, /[A-Z]/.test(password), /[0-9]/.test(password), /[^A-Za-z0-9]/.test(password)];
+  const score = checks.filter(Boolean).length;
+  const labels = ["Yếu", "Trung bình", "Khá", "Mạnh"];
+  const colors = ["bg-red-500", "bg-orange-400", "bg-yellow-400", "bg-emerald-500"];
+  return (
+    <div className="space-y-1.5 mt-1">
+      <div className="flex gap-1">
+        {[0,1,2,3].map(i => (
+          <div key={i} className={cn("h-1 flex-1 rounded-full transition-all duration-300", i < score ? colors[score-1] : "bg-muted")} />
+        ))}
+      </div>
+      <p className={cn("text-xs font-medium", score >= 3 ? "text-emerald-600" : score >= 2 ? "text-yellow-600" : "text-red-500")}>
+        Độ mạnh: {labels[score-1] ?? "Quá yếu"}
+      </p>
+    </div>
+  );
+};
+
+// ─── Main Component ────────────────────────────────────────────────────────
 const Users = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [activeTab, setActiveTab] = useState<TabType>("organizations");
+  const [users, setUsers] = useState<User[]>([]);
+  const [parentCount, setParentCount] = useState(0);
+  const [childrenCount, setChildrenCount] = useState(0);
+  const [isLoading, setIsLoading] = useState(false);
+  const [selectedUser, setSelectedUser] = useState<User | null>(null);
 
-  // Mock data for organizations - Currently empty (no B2B customers yet)
+  const [isUserModalOpen, setIsUserModalOpen] = useState(false);
+  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [isRestoring, setIsRestoring] = useState(false);
+
+  // ── Success Modal ──
+  const [successModal, setSuccessModal] = useState<{
+    open: boolean; title: string; description: string; type: SuccessType;
+  }>({ open: false, title: "", description: "", type: "success" });
+
+  const showSuccess = (title: string, description: string, type: SuccessType = "success") =>
+    setSuccessModal({ open: true, title, description, type });
+
+  // ── Forms ──
+  const [editForm, setEditForm] = useState({
+    username: "", email: "", fullName: "", phoneNumber: "", role: UserRole.Parent as string,
+  });
+  const [editErrors, setEditErrors] = useState<Record<string, string>>({});
+
+  const [createForm, setCreateForm] = useState({
+    username: "", email: "", fullName: "", phoneNumber: "",
+    role: UserRole.Parent as string, password: "", confirmPassword: "",
+  });
+  const [createErrors, setCreateErrors] = useState<Record<string, string>>({});
+
+  const { toast } = useToast();
   const organizations: any[] = [];
+  const roleMap: Record<string, number> = { "Admin": 1, "Parent": 2, "Child": 3 };
 
-  // Mock data for parents
-  const parents = [
-    {
-      id: 1,
-      name: "Nguyễn Văn A",
-      email: "nguyenvana@gmail.com",
-      plan: "premium",
-      children: 2,
-      devices: 4,
-      joinDate: "2026-01-15",
-      status: "active"
-    },
-    {
-      id: 2,
-      name: "Trần Thị B",
-      email: "tranthib@gmail.com",
-      plan: "freemium",
-      children: 1,
-      devices: 2,
-      joinDate: "2026-02-20",
-      status: "active"
-    },
-    {
-      id: 3,
-      name: "Lê Văn C",
-      email: "levanc@gmail.com",
-      plan: "premium",
-      children: 3,
-      devices: 6,
-      joinDate: "2026-01-20",
-      status: "active"
-    },
-  ];
+  // ── Validation ──
+  const validateEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
+  const validatePhone = (v: string) => !v || /^[0-9]{9,11}$/.test(v.replace(/\s/g, ""));
 
-  // Mock data for children
-  const children = [
-    {
-      id: 1,
-      name: "Nguyễn Minh D",
-      age: 8,
-      parentName: "Nguyễn Văn A",
-      parentEmail: "nguyenvana@gmail.com",
-      devices: 2,
-      screenTime: "3h 25m",
-      status: "active"
-    },
-    {
-      id: 2,
-      name: "Trần Hải E",
-      age: 12,
-      parentName: "Trần Thị B",
-      parentEmail: "tranthib@gmail.com",
-      devices: 2,
-      screenTime: "4h 10m",
-      status: "active"
-    },
-    {
-      id: 3,
-      name: "Lê Thảo F",
-      age: 10,
-      parentName: "Lê Văn C",
-      parentEmail: "levanc@gmail.com",
-      devices: 1,
-      screenTime: "2h 45m",
-      status: "active"
-    },
-  ];
+  const validateEditForm = () => {
+    const errs: Record<string, string> = {};
+    if (!editForm.username.trim()) errs.username = "Username không được để trống";
+    else if (editForm.username.length < 3) errs.username = "Username phải ít nhất 3 ký tự";
+    if (!editForm.email.trim()) errs.email = "Email không được để trống";
+    else if (!validateEmail(editForm.email)) errs.email = "Email không hợp lệ";
+    if (!editForm.fullName.trim()) errs.fullName = "Họ tên không được để trống";
+    if (!validatePhone(editForm.phoneNumber)) errs.phoneNumber = "Số điện thoại không hợp lệ (9-11 số)";
+    setEditErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  const validateCreateForm = () => {
+    const errs: Record<string, string> = {};
+    if (!createForm.username.trim()) errs.username = "Username không được để trống";
+    else if (createForm.username.length < 3) errs.username = "Username phải ít nhất 3 ký tự";
+    if (!createForm.email.trim()) errs.email = "Email không được để trống";
+    else if (!validateEmail(createForm.email)) errs.email = "Email không hợp lệ";
+    if (!createForm.fullName.trim()) errs.fullName = "Họ tên không được để trống";
+    if (!validatePhone(createForm.phoneNumber)) errs.phoneNumber = "Số điện thoại không hợp lệ (9-11 số)";
+    if (!createForm.password) errs.password = "Mật khẩu không được để trống";
+    else if (createForm.password.length < 6) errs.password = "Mật khẩu phải ít nhất 6 ký tự";
+    if (!createForm.confirmPassword) errs.confirmPassword = "Vui lòng xác nhận mật khẩu";
+    else if (createForm.password !== createForm.confirmPassword) errs.confirmPassword = "Mật khẩu không khớp";
+    setCreateErrors(errs);
+    return Object.keys(errs).length === 0;
+  };
+
+  // ── Fetch ──
+  useEffect(() => {
+    const fetchCounts = async () => {
+      try { const d = await userService.getUsers({ role: "Parent" }); setParentCount(d.length); } catch {}
+      try { const d = await userService.getUsers({ role: "Child" }); setChildrenCount(d.length); } catch {}
+    };
+    fetchCounts();
+  }, []);
+
+  const fetchUsers = async (tab: TabType = activeTab) => {
+    if (tab === "parents") {
+      try {
+        setIsLoading(true);
+        const data = await userService.getUsers({ role: "Parent" });
+        setUsers(data); setParentCount(data.length);
+      } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách phụ huynh.", variant: "destructive" }); }
+      finally { setIsLoading(false); }
+    } else if (tab === "children") {
+      try {
+        setIsLoading(true);
+        const data = await userService.getUsers({ role: "Child" });
+        setUsers(data); setChildrenCount(data.length);
+      } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách trẻ em.", variant: "destructive" }); }
+      finally { setIsLoading(false); }
+    } else { setUsers([]); }
+  };
+
+  useEffect(() => { fetchUsers(activeTab); }, [activeTab]);
+
+  // ── Modal handlers ──
+  const openUserModal = (user: User) => { setSelectedUser(user); setIsUserModalOpen(true); };
+  const closeAll = () => {
+    setIsUserModalOpen(false); setIsEditModalOpen(false);
+    setIsDeleteModalOpen(false); setIsCreateModalOpen(false);
+    setSelectedUser(null); setEditErrors({}); setCreateErrors({});
+  };
+
+  useEffect(() => {
+    if (selectedUser && isEditModalOpen) {
+      setEditForm({
+        username: selectedUser.username, email: selectedUser.email,
+        fullName: selectedUser.fullName, phoneNumber: selectedUser.phoneNumber || "",
+        role: selectedUser.role,
+      });
+      setEditErrors({});
+    }
+  }, [selectedUser, isEditModalOpen]);
+
+  // ── Submit handlers ──
+  const handleEditSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateEditForm() || !selectedUser) return;
+    setIsSubmitting(true);
+    try {
+      await userService.updateUser(selectedUser.userId, {
+        username: editForm.username, email: editForm.email,
+        fullName: editForm.fullName, phoneNumber: editForm.phoneNumber || undefined,
+        role: roleMap[editForm.role] ?? 2,
+      });
+      closeAll(); fetchUsers();
+      showSuccess("Cập nhật thành công!", `Thông tin của ${editForm.fullName} đã được lưu.`, "success");
+    } catch {
+      toast({ title: "Lỗi cập nhật", description: "Không thể cập nhật user. Vui lòng thử lại.", variant: "destructive" });
+    } finally { setIsSubmitting(false); }
+  };
+
+  const handleCreateSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateCreateForm()) return;
+    setIsSubmitting(true);
+    const name = createForm.fullName;
+    try {
+      await userService.createUser({
+        username: createForm.username, email: createForm.email,
+        fullName: createForm.fullName, phoneNumber: createForm.phoneNumber || undefined,
+        role: roleMap[createForm.role] ?? 2, password: createForm.password,
+      });
+      closeAll(); fetchUsers();
+      setCreateForm({ username: "", email: "", fullName: "", phoneNumber: "", role: UserRole.Parent, password: "", confirmPassword: "" });
+      showSuccess("Tạo người dùng thành công!", `${name} đã được thêm vào hệ thống.`, "success");
+    } catch (error: any) {
+      const msg = error.response?.data?.message || error.message || "Không thể tạo người dùng. Vui lòng thử lại.";
+      toast({ title: "Lỗi tạo người dùng", description: msg, variant: "destructive" });
+    } finally { setIsSubmitting(false); }
+  };
+
+  const confirmDelete = async () => {
+    if (!selectedUser) return;
+    setIsDeleting(true);
+    const name = selectedUser.username;
+    try {
+      await userService.deleteUser(selectedUser.userId);
+      closeAll(); fetchUsers();
+      showSuccess("Đã xóa người dùng!", `Tài khoản ${name} đã bị vô hiệu hóa.`, "delete");
+    } catch {
+      toast({ title: "Lỗi xóa người dùng", description: "Không thể xóa người dùng. Vui lòng thử lại.", variant: "destructive" });
+    } finally { setIsDeleting(false); }
+  };
+
+  const handleRestore = async () => {
+    if (!selectedUser) return;
+    setIsRestoring(true);
+    const name = selectedUser.username;
+    try {
+      await userService.restoreUser(selectedUser.userId);
+      closeAll(); fetchUsers();
+      showSuccess("Khôi phục thành công!", `Tài khoản ${name} đã được kích hoạt lại.`, "restore");
+    } catch {
+      toast({ title: "Lỗi khôi phục", description: "Không thể khôi phục user. Vui lòng thử lại.", variant: "destructive" });
+    } finally { setIsRestoring(false); }
+  };
+
+  const filteredUsers = users.filter(u =>
+    u.fullName.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    u.email.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    u.username.toLowerCase().includes(searchTerm.toLowerCase())
+  );
 
   const tabs = [
-    { id: "organizations" as TabType, label: "Tổ chức", icon: Building2, count: organizations.length },
-    { id: "parents" as TabType, label: "Phụ huynh", icon: UsersIcon, count: parents.length },
-    { id: "children" as TabType, label: "Trẻ em", icon: Baby, count: children.length },
+    { id: "organizations" as TabType, label: "Tổ chức",   icon: Building2, count: organizations.length },
+    { id: "parents"       as TabType, label: "Phụ huynh", icon: UsersIcon, count: parentCount },
+    { id: "children"      as TabType, label: "Trẻ em",    icon: Baby,      count: childrenCount },
   ];
+
+  const roleOptions = [
+    { value: UserRole.Admin,   label: "Admin",  icon: ShieldCheck },
+    { value: UserRole.Parent,  label: "Parent", icon: UsersIcon },
+    { value: UserRole.Child,   label: "Child",  icon: Baby },
+  ];
+
+  // Create form không cho phép tạo trực tiếp tài khoản Child
+  const createRoleOptions = [
+    { value: UserRole.Admin,   label: "Admin",  icon: ShieldCheck },
+    { value: UserRole.Parent,  label: "Parent", icon: UsersIcon },
+  ];
+
+  const UserTable = ({ showRole = false }: { showRole?: boolean }) => (
+    <table className="w-full">
+      <thead className="bg-muted/60 border-b border-border">
+        <tr>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Người dùng</th>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Email</th>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Điện thoại</th>
+          {showRole && <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Vai trò</th>}
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Ngày tạo</th>
+          <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trạng thái</th>
+          <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Hành động</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border">
+        {filteredUsers.map((user) => (
+          <tr key={user.userId} className="hover:bg-muted/40 transition-colors group">
+            <td className="p-4">
+              <div className="flex items-center gap-3">
+                <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
+                  <span className="text-sm font-semibold text-primary">{user.fullName?.charAt(0)?.toUpperCase() ?? "?"}</span>
+                </div>
+                <div>
+                  <p className="font-medium text-foreground leading-tight">{user.fullName}</p>
+                  <p className="text-xs text-muted-foreground">@{user.username}</p>
+                </div>
+              </div>
+            </td>
+            <td className="p-4 text-sm text-muted-foreground">{user.email}</td>
+            <td className="p-4 text-sm text-muted-foreground">{user.phoneNumber || "—"}</td>
+            {showRole && (
+              <td className="p-4 text-center">
+                <span className={cn("inline-flex px-2.5 py-1 rounded-full text-xs font-medium", getRoleStyle(user.role))}>
+                  {getRoleLabel(user.role)}
+                </span>
+              </td>
+            )}
+            <td className="p-4 text-sm text-muted-foreground">{formatDate(user.createdAt)}</td>
+            <td className="p-4 text-center">
+              <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
+                user.isDeleted ? "bg-red-50 text-red-600 border border-red-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"
+              )}>
+                <span className={cn("h-1.5 w-1.5 rounded-full", user.isDeleted ? "bg-red-500" : "bg-emerald-500")} />
+                {user.isDeleted ? "Đã xóa" : "Hoạt động"}
+              </span>
+            </td>
+            <td className="p-4 text-center">
+              <button className="p-2 hover:bg-muted rounded-lg transition-colors opacity-0 group-hover:opacity-100" onClick={() => openUserModal(user)}>
+                <MoreVertical className="h-4 w-4 text-muted-foreground" />
+              </button>
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  const EmptyState = ({ icon: Icon, title }: { icon: React.ElementType; title: string }) => (
+    <div className="flex flex-col items-center justify-center py-20 px-4 gap-3">
+      <div className="h-16 w-16 rounded-2xl bg-muted/60 flex items-center justify-center">
+        <Icon className="h-8 w-8 text-muted-foreground/50" />
+      </div>
+      <p className="text-sm font-medium text-muted-foreground">{title}</p>
+    </div>
+  );
+
+  const LoadingState = () => (
+    <div className="flex items-center justify-center py-20 gap-3 text-muted-foreground">
+      <Loader2 className="h-5 w-5 animate-spin" />
+      <span className="text-sm">Đang tải dữ liệu...</span>
+    </div>
+  );
 
   return (
     <AdminLayout>
       <div className="space-y-6">
+
         {/* Header */}
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Quản lý User</h1>
-            <p className="text-muted-foreground mt-2">Quản lý tổ chức, phụ huynh và trẻ em</p>
+            <p className="text-muted-foreground mt-1 text-sm">Quản lý tổ chức, phụ huynh và trẻ em</p>
           </div>
+          <button onClick={() => setIsCreateModalOpen(true)}
+            className="px-4 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all shadow-sm flex items-center gap-2 text-sm font-medium"
+          >
+            <UserPlus className="h-4 w-4" />Tạo Người Dùng Mới
+          </button>
         </div>
 
         {/* Tabs */}
-        <div className="bg-card rounded-xl shadow-sm border border-border p-2">
-          <div className="flex gap-2">
+        <div className="bg-card rounded-xl shadow-sm border border-border p-1.5">
+          <div className="flex gap-1.5">
             {tabs.map((tab) => {
               const Icon = tab.icon;
               return (
-                <button
-                  key={tab.id}
-                  onClick={() => setActiveTab(tab.id)}
-                  className={cn(
-                    "flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg transition-all",
-                    activeTab === tab.id
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:bg-muted"
+                <button key={tab.id} onClick={() => setActiveTab(tab.id)}
+                  className={cn("flex-1 flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg transition-all text-sm font-medium",
+                    activeTab === tab.id ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted hover:text-foreground"
                   )}
                 >
-                  <Icon className="h-5 w-5" />
-                  <span className="font-medium">{tab.label}</span>
-                  <span className={cn(
-                    "px-2 py-0.5 rounded-full text-xs font-semibold",
-                    activeTab === tab.id
-                      ? "bg-primary-foreground/20 text-primary-foreground"
-                      : "bg-muted text-muted-foreground"
-                  )}>
-                    {tab.count}
-                  </span>
+                  <Icon className="h-4 w-4" />{tab.label}
+                  <span className={cn("px-1.5 py-0.5 rounded-full text-xs font-semibold",
+                    activeTab === tab.id ? "bg-white/20 text-inherit" : "bg-muted text-muted-foreground"
+                  )}>{tab.count}</span>
                 </button>
               );
             })}
           </div>
         </div>
 
-        {/* Search and Filter */}
-        <div className="bg-card p-4 rounded-xl shadow-sm border border-border">
-          <div className="flex gap-4">
+        {/* Search */}
+        <div className="bg-card p-3 rounded-xl shadow-sm border border-border">
+          <div className="flex gap-3">
             <div className="flex-1 relative">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-5 w-5 text-muted-foreground" />
-              <input
-                type="text"
-                placeholder="Tìm kiếm theo tên, email..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                className="w-full pl-10 pr-4 py-2 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-ring bg-background text-foreground"
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <input type="text" placeholder="Tìm kiếm theo tên, email, username..."
+                value={searchTerm} onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full pl-9 pr-9 py-2 border border-input rounded-lg focus:outline-none focus:ring-2 focus:ring-ring bg-background text-foreground text-sm"
               />
+              {searchTerm && (
+                <button onClick={() => setSearchTerm("")} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
-            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition flex items-center gap-2 text-foreground">
-              <Filter className="h-5 w-5" />
-              Lọc
+            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition flex items-center gap-2 text-sm text-foreground">
+              <Filter className="h-4 w-4" />Lọc
             </button>
           </div>
         </div>
 
-        {/* Organizations Table */}
-        {activeTab === "organizations" && (
-          <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
-            {organizations.length === 0 ? (
-              <div className="flex flex-col items-center justify-center py-16 px-4">
-                <Building2 className="h-16 w-16 text-muted-foreground/50 mb-4" />
-                <h3 className="text-lg font-semibold text-foreground mb-2">Chưa có tổ chức nào</h3>
-                <p className="text-sm text-muted-foreground text-center max-w-md">
-                  Hiện tại chưa có tổ chức/trường học nào đăng ký sử dụng gói B2B Licensing
-                </p>
-              </div>
-            ) : (
-              <table className="w-full">
-                <thead className="bg-muted border-b border-border">
-                  <tr>
-                    <th className="text-left p-4 text-sm font-semibold text-foreground">Tên tổ chức</th>
-                    <th className="text-left p-4 text-sm font-semibold text-foreground">Email</th>
-                    <th className="text-center p-4 text-sm font-semibold text-foreground">Học sinh</th>
-                    <th className="text-center p-4 text-sm font-semibold text-foreground">Thiết bị</th>
-                    <th className="text-left p-4 text-sm font-semibold text-foreground">Ngày tham gia</th>
-                    <th className="text-center p-4 text-sm font-semibold text-foreground">Trạng thái</th>
-                    <th className="text-center p-4 text-sm font-semibold text-foreground">Hành động</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border">
-                  {organizations.map((org) => (
-                    <tr key={org.id} className="hover:bg-muted/50 transition">
-                      <td className="p-4">
-                        <p className="font-medium text-foreground">{org.name}</p>
-                      </td>
-                      <td className="p-4 text-muted-foreground">{org.email}</td>
-                      <td className="p-4 text-center text-foreground">{org.students}</td>
-                      <td className="p-4 text-center text-foreground">{org.devices}</td>
-                      <td className="p-4 text-muted-foreground">
-                        {new Date(org.joinDate).toLocaleDateString('vi-VN')}
-                      </td>
-                      <td className="p-4 text-center">
-                        <span className="inline-flex px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-700">
-                          Hoạt động
-                        </span>
-                      </td>
-                      <td className="p-4 text-center">
-                        <button className="p-2 hover:bg-muted rounded-lg transition">
-                          <MoreVertical className="h-5 w-5 text-muted-foreground" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
-        )}
-
-        {/* Parents Table */}
-        {activeTab === "parents" && (
-          <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
-            <table className="w-full">
-              <thead className="bg-muted border-b border-border">
-                <tr>
-                  <th className="text-left p-4 text-sm font-semibold text-foreground">Tên phụ huynh</th>
-                  <th className="text-left p-4 text-sm font-semibold text-foreground">Email</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Gói dịch vụ</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Trẻ em</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Thiết bị</th>
-                  <th className="text-left p-4 text-sm font-semibold text-foreground">Ngày tham gia</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Trạng thái</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Hành động</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {parents.map((parent) => (
-                  <tr key={parent.id} className="hover:bg-muted/50 transition">
-                    <td className="p-4">
-                      <p className="font-medium text-foreground">{parent.name}</p>
-                    </td>
-                    <td className="p-4 text-muted-foreground">{parent.email}</td>
-                    <td className="p-4 text-center">
-                      <span className={cn(
-                        "inline-flex px-3 py-1 rounded-full text-sm font-medium",
-                        parent.plan === "premium"
-                          ? "bg-primary/10 text-primary"
-                          : "bg-muted text-muted-foreground"
-                      )}>
-                        {parent.plan === "premium" ? "Premium" : "Freemium"}
-                      </span>
-                    </td>
-                    <td className="p-4 text-center text-foreground">{parent.children}</td>
-                    <td className="p-4 text-center text-foreground">{parent.devices}</td>
-                    <td className="p-4 text-muted-foreground">
-                      {new Date(parent.joinDate).toLocaleDateString('vi-VN')}
-                    </td>
-                    <td className="p-4 text-center">
-                      <span className="inline-flex px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-700">
-                        Hoạt động
-                      </span>
-                    </td>
-                    <td className="p-4 text-center">
-                      <button className="p-2 hover:bg-muted rounded-lg transition">
-                        <MoreVertical className="h-5 w-5 text-muted-foreground" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {/* Children Table */}
-        {activeTab === "children" && (
-          <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
-            <table className="w-full">
-              <thead className="bg-muted border-b border-border">
-                <tr>
-                  <th className="text-left p-4 text-sm font-semibold text-foreground">Tên trẻ</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Tuổi</th>
-                  <th className="text-left p-4 text-sm font-semibold text-foreground">Phụ huynh</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Thiết bị</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Thời gian màn hình</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Trạng thái</th>
-                  <th className="text-center p-4 text-sm font-semibold text-foreground">Hành động</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {children.map((child) => (
-                  <tr key={child.id} className="hover:bg-muted/50 transition">
-                    <td className="p-4">
-                      <p className="font-medium text-foreground">{child.name}</p>
-                    </td>
-                    <td className="p-4 text-center text-foreground">{child.age} tuổi</td>
-                    <td className="p-4">
-                      <p className="text-sm text-foreground">{child.parentName}</p>
-                      <p className="text-xs text-muted-foreground">{child.parentEmail}</p>
-                    </td>
-                    <td className="p-4 text-center text-foreground">{child.devices}</td>
-                    <td className="p-4 text-center text-foreground">{child.screenTime}</td>
-                    <td className="p-4 text-center">
-                      <span className="inline-flex px-3 py-1 rounded-full text-sm font-medium bg-green-100 text-green-700">
-                        Hoạt động
-                      </span>
-                    </td>
-                    <td className="p-4 text-center">
-                      <button className="p-2 hover:bg-muted rounded-lg transition">
-                        <MoreVertical className="h-5 w-5 text-muted-foreground" />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
+        {/* Tables */}
+        <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
+          {activeTab === "organizations" && <EmptyState icon={Building2} title="Chưa có tổ chức nào đăng ký" />}
+          {activeTab === "parents" && (isLoading ? <LoadingState /> : filteredUsers.length === 0 ? <EmptyState icon={UsersIcon} title="Không có phụ huynh nào" /> : <UserTable showRole />)}
+          {activeTab === "children" && (isLoading ? <LoadingState /> : filteredUsers.length === 0 ? <EmptyState icon={Baby} title="Không có trẻ em nào" /> : <UserTable />)}
+        </div>
 
         {/* Pagination */}
         <div className="flex items-center justify-between">
-          <p className="text-sm text-muted-foreground">
-            Hiển thị {activeTab === "organizations" ? organizations.length : activeTab === "parents" ? parents.length : children.length} kết quả
-          </p>
-          <div className="flex gap-2">
-            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-foreground">
-              Trước
-            </button>
-            <button className="px-4 py-2 bg-primary text-primary-foreground rounded-lg">1</button>
-            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-foreground">2</button>
-            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-foreground">3</button>
-            <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-foreground">
-              Sau
-            </button>
+          <p className="text-xs text-muted-foreground">Hiển thị {filteredUsers.length} / {users.length} kết quả</p>
+          <div className="flex gap-1.5">
+            {["Trước","1","2","3","Sau"].map((label, i) => (
+              <button key={i} className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                label === "1" ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
+              )}>{label}</button>
+            ))}
           </div>
         </div>
       </div>
+
+      {/* ══ MODAL CHI TIẾT ══ */}
+      <Modal open={isUserModalOpen} onClose={() => setIsUserModalOpen(false)}>
+        {selectedUser && (
+          <>
+            <div className="flex items-center justify-between p-6 border-b border-border">
+              <div className="flex items-center gap-4">
+                <div className="h-12 w-12 rounded-2xl bg-primary/10 flex items-center justify-center">
+                  <span className="text-xl font-bold text-primary">{selectedUser.fullName?.charAt(0)?.toUpperCase()}</span>
+                </div>
+                <div>
+                  <h2 className="text-xl font-bold text-foreground">{selectedUser.fullName}</h2>
+                  <p className="text-sm text-muted-foreground">@{selectedUser.username}</p>
+                </div>
+              </div>
+              <button onClick={() => setIsUserModalOpen(false)} className="p-2 hover:bg-muted rounded-lg transition text-muted-foreground"><X className="h-5 w-5" /></button>
+            </div>
+            <div className="p-6 space-y-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-4">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Thông tin cá nhân</h3>
+                  <div className="space-y-3">
+                    {[
+                      { label: "Họ tên", value: selectedUser.fullName },
+                      { label: "Username", value: `@${selectedUser.username}` },
+                      { label: "Email", value: selectedUser.email },
+                      { label: "Số điện thoại", value: selectedUser.phoneNumber || "—" },
+                    ].map(({ label, value }) => (
+                      <div key={label} className="bg-muted/40 rounded-lg px-3 py-2.5">
+                        <p className="text-xs text-muted-foreground mb-0.5">{label}</p>
+                        <p className="text-sm font-medium text-foreground">{value}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+                <div className="space-y-4">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tài khoản</h3>
+                  <div className="space-y-3">
+                    <div className="bg-muted/40 rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-muted-foreground mb-1">Vai trò</p>
+                      <span className={cn("inline-flex px-2.5 py-1 rounded-full text-xs font-medium", getRoleStyle(selectedUser.role))}>
+                        {getRoleLabel(selectedUser.role)}
+                      </span>
+                    </div>
+                    <div className="bg-muted/40 rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-muted-foreground mb-1">Trạng thái</p>
+                      <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
+                        selectedUser.isDeleted ? "bg-red-50 text-red-600 border border-red-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                      )}>
+                        <span className={cn("h-1.5 w-1.5 rounded-full", selectedUser.isDeleted ? "bg-red-500" : "bg-emerald-500")} />
+                        {selectedUser.isDeleted ? "Đã xóa" : "Hoạt động"}
+                      </span>
+                    </div>
+                    <div className="bg-muted/40 rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-muted-foreground mb-0.5">Ngày tạo</p>
+                      <p className="text-sm font-medium text-foreground">{formatDate(selectedUser.createdAt)}</p>
+                    </div>
+                    <div className="bg-muted/40 rounded-lg px-3 py-2.5">
+                      <p className="text-xs text-muted-foreground mb-0.5">User ID</p>
+                      <p className="text-sm font-mono font-medium text-foreground">#{selectedUser.userId}</p>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div className="flex justify-end gap-2 pt-4 border-t border-border">
+                <button onClick={() => setIsUserModalOpen(false)} className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-sm text-foreground">Đóng</button>
+                {selectedUser.isDeleted ? (
+                  <button onClick={handleRestore} disabled={isRestoring}
+                    className="px-4 py-2 bg-emerald-600 text-white rounded-lg hover:bg-emerald-700 transition text-sm flex items-center gap-2 disabled:opacity-70"
+                  >
+                    {isRestoring ? <Loader2 className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />}
+                    Khôi phục
+                  </button>
+                ) : (
+                  <>
+                    <button onClick={() => { setIsUserModalOpen(false); setIsEditModalOpen(true); }}
+                      className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition text-sm flex items-center gap-2"
+                    ><Pencil className="h-4 w-4" />Chỉnh sửa</button>
+                    <button onClick={() => { setIsUserModalOpen(false); setIsDeleteModalOpen(true); }}
+                      className="px-4 py-2 bg-destructive text-destructive-foreground rounded-lg hover:bg-destructive/90 transition text-sm flex items-center gap-2"
+                    ><Trash2 className="h-4 w-4" />Xóa</button>
+                  </>
+                )}
+              </div>
+            </div>
+          </>
+        )}
+      </Modal>
+
+      {/* ══ MODAL XÁC NHẬN XÓA ══ */}
+      <Modal open={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} maxWidth="max-w-md">
+        {selectedUser && (
+          <div className="p-6 space-y-5">
+            <div className="flex items-start gap-4">
+              <div className="h-12 w-12 rounded-2xl bg-red-100 flex items-center justify-center shrink-0">
+                <Trash2 className="h-6 w-6 text-red-600" />
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-foreground">Xác nhận xóa user</h2>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Bạn có chắc muốn xóa <span className="font-semibold text-foreground">{selectedUser.username}</span>?
+                  Tài khoản sẽ bị ẩn nhưng có thể khôi phục sau.
+                </p>
+              </div>
+            </div>
+            <div className="bg-red-50 border border-red-200 rounded-xl p-3 flex items-center gap-3">
+              <AlertCircle className="h-4 w-4 text-red-500 shrink-0" />
+              <p className="text-xs text-red-600">Hành động này sẽ vô hiệu hóa tài khoản người dùng ngay lập tức.</p>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button onClick={() => setIsDeleteModalOpen(false)} disabled={isDeleting}
+                className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-sm text-foreground disabled:opacity-50"
+              >Hủy</button>
+              <button onClick={confirmDelete} disabled={isDeleting}
+                className="px-4 py-2 bg-destructive text-destructive-foreground rounded-lg hover:bg-destructive/90 transition text-sm flex items-center gap-2 disabled:opacity-70 min-w-[120px] justify-center"
+              >
+                {isDeleting ? <><Loader2 className="h-4 w-4 animate-spin" />Đang xóa...</> : <><Trash2 className="h-4 w-4" />Xác nhận xóa</>}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* ══ MODAL CHỈNH SỬA ══ */}
+      <Modal open={isEditModalOpen} onClose={() => setIsEditModalOpen(false)}>
+        {selectedUser && (
+          <>
+            <div className="flex items-center justify-between p-6 border-b border-border">
+              <div>
+                <h2 className="text-xl font-bold text-foreground">Chỉnh sửa user</h2>
+                <p className="text-sm text-muted-foreground">@{selectedUser.username}</p>
+              </div>
+              <button onClick={() => setIsEditModalOpen(false)} className="p-2 hover:bg-muted rounded-lg transition text-muted-foreground"><X className="h-5 w-5" /></button>
+            </div>
+            <form onSubmit={handleEditSubmit} className="p-6 space-y-5" noValidate>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <Field label="Username" required error={editErrors.username}>
+                  <input type="text" value={editForm.username} placeholder="Nhập username" className={inputClass(editErrors.username)}
+                    onChange={(e) => { setEditForm(p => ({ ...p, username: e.target.value })); setEditErrors(p => ({ ...p, username: "" })); }}
+                  />
+                </Field>
+                <Field label="Email" required error={editErrors.email}>
+                  <input type="email" value={editForm.email} placeholder="example@email.com" className={inputClass(editErrors.email)}
+                    onChange={(e) => { setEditForm(p => ({ ...p, email: e.target.value })); setEditErrors(p => ({ ...p, email: "" })); }}
+                  />
+                </Field>
+                <Field label="Họ tên" required error={editErrors.fullName}>
+                  <input type="text" value={editForm.fullName} placeholder="Nguyễn Văn A" className={inputClass(editErrors.fullName)}
+                    onChange={(e) => { setEditForm(p => ({ ...p, fullName: e.target.value })); setEditErrors(p => ({ ...p, fullName: "" })); }}
+                  />
+                </Field>
+                <Field label="Số điện thoại" error={editErrors.phoneNumber}>
+                  <input type="tel" value={editForm.phoneNumber} placeholder="0901234567" className={inputClass(editErrors.phoneNumber)}
+                    onChange={(e) => { setEditForm(p => ({ ...p, phoneNumber: e.target.value })); setEditErrors(p => ({ ...p, phoneNumber: "" })); }}
+                  />
+                </Field>
+                <Field label="Vai trò" required>
+                  <div className="flex gap-2">
+                    {roleOptions.map(({ value, label, icon: Icon }) => (
+                      <button key={value} type="button" onClick={() => setEditForm(p => ({ ...p, role: value }))}
+                        className={cn("flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg border text-xs font-medium transition-all",
+                          editForm.role === value ? "border-primary bg-primary/10 text-primary" : "border-input bg-background text-muted-foreground hover:bg-muted"
+                        )}
+                      ><Icon className="h-3.5 w-3.5" />{label}</button>
+                    ))}
+                  </div>
+                </Field>
+              </div>
+              <div className="flex justify-end gap-2 pt-4 border-t border-border">
+                <button type="button" onClick={() => setIsEditModalOpen(false)} disabled={isSubmitting}
+                  className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-sm text-foreground disabled:opacity-50"
+                >Hủy</button>
+                <button type="submit" disabled={isSubmitting}
+                  className="px-5 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition text-sm flex items-center gap-2 disabled:opacity-70 min-w-[110px] justify-center"
+                >
+                  {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin" />Đang lưu...</> : <><CheckCircle2 className="h-4 w-4" />Cập nhật</>}
+                </button>
+              </div>
+            </form>
+          </>
+        )}
+      </Modal>
+
+      {/* ══ MODAL TẠO MỚI ══ */}
+      <Modal open={isCreateModalOpen} onClose={() => setIsCreateModalOpen(false)}>
+        <>
+          <div className="flex items-center justify-between p-6 border-b border-border">
+            <div>
+              <h2 className="text-xl font-bold text-foreground">Tạo Người Dùng Mới</h2>
+              <p className="text-sm text-muted-foreground">Điền đầy đủ thông tin bên dưới</p>
+            </div>
+            <button onClick={() => setIsCreateModalOpen(false)} className="p-2 hover:bg-muted rounded-lg transition text-muted-foreground"><X className="h-5 w-5" /></button>
+          </div>
+          <form onSubmit={handleCreateSubmit} className="p-6 space-y-5" noValidate>
+            <div>
+              <p className="text-sm font-medium text-foreground mb-2">Vai trò <span className="text-destructive">*</span></p>
+              <div className="grid grid-cols-2 gap-2">
+                {createRoleOptions.map(({ value, label, icon: Icon }) => (
+                  <button key={value} type="button" onClick={() => setCreateForm(p => ({ ...p, role: value }))}
+                    className={cn("flex flex-col items-center gap-1.5 px-3 py-3 rounded-xl border text-xs font-medium transition-all",
+                      createForm.role === value ? "border-primary bg-primary/10 text-primary shadow-sm" : "border-input bg-background text-muted-foreground hover:bg-muted"
+                    )}
+                  ><Icon className="h-5 w-5" />{label}</button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <Field label="Username" required error={createErrors.username}>
+                <input type="text" value={createForm.username} placeholder="Nhập username" className={inputClass(createErrors.username)}
+                  onChange={(e) => { setCreateForm(p => ({ ...p, username: e.target.value })); setCreateErrors(p => ({ ...p, username: "" })); }}
+                />
+              </Field>
+              <Field label="Họ tên" required error={createErrors.fullName}>
+                <input type="text" value={createForm.fullName} placeholder="Nguyễn Văn A" className={inputClass(createErrors.fullName)}
+                  onChange={(e) => { setCreateForm(p => ({ ...p, fullName: e.target.value })); setCreateErrors(p => ({ ...p, fullName: "" })); }}
+                />
+              </Field>
+              <Field label="Email" required error={createErrors.email}>
+                <input type="email" value={createForm.email} placeholder="example@email.com" className={inputClass(createErrors.email)}
+                  onChange={(e) => { setCreateForm(p => ({ ...p, email: e.target.value })); setCreateErrors(p => ({ ...p, email: "" })); }}
+                />
+              </Field>
+              <Field label="Số điện thoại" error={createErrors.phoneNumber}>
+                <input type="tel" value={createForm.phoneNumber} placeholder="0901234567" className={inputClass(createErrors.phoneNumber)}
+                  onChange={(e) => { setCreateForm(p => ({ ...p, phoneNumber: e.target.value })); setCreateErrors(p => ({ ...p, phoneNumber: "" })); }}
+                />
+              </Field>
+              <Field label="Mật khẩu" required error={createErrors.password}>
+                <PasswordInput value={createForm.password} placeholder="Tối thiểu 6 ký tự" error={createErrors.password}
+                  onChange={(v) => { setCreateForm(p => ({ ...p, password: v })); setCreateErrors(p => ({ ...p, password: "" })); }}
+                />
+                <PasswordStrength password={createForm.password} />
+              </Field>
+              <Field label="Xác nhận mật khẩu" required error={createErrors.confirmPassword}>
+                <PasswordInput value={createForm.confirmPassword} placeholder="Nhập lại mật khẩu" error={createErrors.confirmPassword}
+                  onChange={(v) => { setCreateForm(p => ({ ...p, confirmPassword: v })); setCreateErrors(p => ({ ...p, confirmPassword: "" })); }}
+                />
+                {createForm.confirmPassword && createForm.password === createForm.confirmPassword && (
+                  <p className="flex items-center gap-1 text-xs text-emerald-600 mt-1">
+                    <CheckCircle2 className="h-3 w-3" />Mật khẩu khớp
+                  </p>
+                )}
+              </Field>
+            </div>
+            <div className="flex justify-end gap-2 pt-4 border-t border-border">
+              <button type="button" onClick={() => setIsCreateModalOpen(false)} disabled={isSubmitting}
+                className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition text-sm text-foreground disabled:opacity-50"
+              >Hủy</button>
+              <button type="submit" disabled={isSubmitting}
+                className="px-5 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition text-sm flex items-center gap-2 disabled:opacity-70 min-w-[120px] justify-center"
+              >
+                {isSubmitting ? <><Loader2 className="h-4 w-4 animate-spin" />Đang tạo...</> : <><UserPlus className="h-4 w-4" />Tạo Người Dùng</>}
+              </button>
+            </div>
+          </form>
+        </>
+      </Modal>
+
+      {/* ══ SUCCESS MODAL ══ */}
+      <SuccessModal
+        open={successModal.open}
+        onClose={() => setSuccessModal(s => ({ ...s, open: false }))}
+        title={successModal.title}
+        description={successModal.description}
+        type={successModal.type}
+      />
     </AdminLayout>
   );
 };

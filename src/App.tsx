@@ -4,6 +4,7 @@ import Dashboard from "./pages/Dashboard";
 import Users from "./pages/Users";
 import Revenue from "./pages/Revenue";
 import Login from "./pages/Login";
+import Devices from "./pages/Devices";
 import ProtectedRoute from "./components/ProtectedRoute";
 import { Toaster } from "./components/ui/toaster";
 import "./index.css";
@@ -37,6 +38,14 @@ function App() {
             element={
               <ProtectedRoute>
                 <Revenue />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/devices"
+            element={
+              <ProtectedRoute>
+                <Devices />
               </ProtectedRoute>
             }
           />
