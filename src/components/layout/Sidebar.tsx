@@ -1,4 +1,4 @@
-import { LayoutDashboard, Users, TrendingUp, Settings, LogOut } from "lucide-react";
+import { LayoutDashboard, Users, TrendingUp, Settings, LogOut, Smartphone } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLocation, useNavigate } from "react-router-dom";
 import { Button } from "@/components/ui/button";
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 const menuItems = [
   { icon: LayoutDashboard, label: "Dashboard", path: "/" },
   { icon: Users, label: "Quản lý User", path: "/users" },
+  { icon: Smartphone, label: "Quản lý Thiết bị", path: "/devices" },
   { icon: TrendingUp, label: "Doanh thu", path: "/revenue" },
   { icon: Settings, label: "Cấu hình", path: "/settings" },
 ];
