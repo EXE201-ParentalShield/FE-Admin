@@ -1,5 +1,10 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { TrendingUp, DollarSign, Target } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { paymentService, type Payment } from "@/services/paymentService";
+import { userService } from "@/services/userService";
 
 const Revenue = () => {
   // Mock data - aligned with Dashboard and Revenue Sheet
@@ -31,6 +36,91 @@ const Revenue = () => {
     ],
   };
 
+  const { toast } = useToast();
+  const [loading, setLoading] = useState(true);
+  const [totalRevenue, setTotalRevenue] = useState(0);
+  const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
+  const [userMap, setUserMap] = useState<Record<number, string>>({});
+  const [planStats, setPlanStats] = useState<
+    Array<{ key: string; label: string; emoji: string; color: string; bgColor: string; borderColor: string; revenue: number; count: number }>
+  >([]);
+
+  const fmt = (n: number) =>
+    new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(n);
+
+  const getAmount = (p: Payment): number => {
+    const n = Number(p.amount ?? p.totalAmount ?? p.price ?? 0);
+    return Number.isFinite(n) ? n : 0;
+  };
+
+  const getPlanKey = (p: Payment): string => {
+    const raw = ((p.description ?? "") + " " + (p.plan ?? "")).toLowerCase();
+    if (raw.includes("ngày") || raw.includes("ngay") || raw.includes("day") || raw.includes("daily")) return "daily";
+    if (raw.includes("tuần") || raw.includes("tuan") || raw.includes("week")) return "weekly";
+    if (raw.includes("tháng") || raw.includes("thang") || raw.includes("month")) return "monthly";
+    return "other";
+  };
+
+  const PLAN_META: Record<string, { label: string; emoji: string; color: string; bgColor: string; borderColor: string }> = {
+    daily:   { label: "Gói Ngày",  emoji: "⚡", color: "text-orange-600",  bgColor: "bg-orange-50",  borderColor: "border-orange-300"  },
+    weekly:  { label: "Gói Tuần",  emoji: "🔷", color: "text-blue-600",    bgColor: "bg-blue-50",    borderColor: "border-blue-300"    },
+    monthly: { label: "Gói Tháng", emoji: "💎", color: "text-emerald-600", bgColor: "bg-emerald-50", borderColor: "border-emerald-300" },
+    other:   { label: "Khác",      emoji: "🔘", color: "text-slate-600",   bgColor: "bg-slate-50",   borderColor: "border-slate-300"   },
+  };
+
+  useEffect(() => {
+    const fetchAll = async () => {
+      setLoading(true);
+      try {
+        const list = await paymentService.getPayments();
+        const success = list.filter((p) => (p.status ?? "").toLowerCase() === "success");
+        const total = success.reduce((sum, p) => sum + getAmount(p), 0);
+        setTotalRevenue(total);
+        const map: Record<string, { key: string; label: string; emoji: string; color: string; bgColor: string; borderColor: string; revenue: number; count: number }> = {
+          daily:   { key: "daily",   ...PLAN_META.daily,   revenue: 0, count: 0 },
+          weekly:  { key: "weekly",  ...PLAN_META.weekly,  revenue: 0, count: 0 },
+          monthly: { key: "monthly", ...PLAN_META.monthly, revenue: 0, count: 0 },
+          other:   { key: "other",   ...PLAN_META.other,   revenue: 0, count: 0 },
+        };
+        for (const p of success) {
+          const k = getPlanKey(p);
+          const bucket = map[k] ?? map.other;
+          bucket.revenue += getAmount(p);
+          bucket.count += 1;
+        }
+        setPlanStats(Object.values(map));
+        const recent = [...success]
+          .sort((a, b) => new Date(b.paidAt ?? b.createdAt ?? 0).getTime() - new Date(a.paidAt ?? a.createdAt ?? 0).getTime())
+          .slice(0, 20);
+        setRecentPayments(recent);
+        const ids = Array.from(new Set(recent.map((p) => p.userId).filter((id): id is number => typeof id === "number")));
+        if (ids.length > 0) {
+          try {
+            const users = await Promise.all(ids.map((id) => userService.getUserById(id)));
+            const m: Record<number, string> = {};
+            for (const u of users) {
+              m[u.userId] = (u.fullName || u.username || `User #${u.userId}`).trim();
+            }
+            setUserMap(m);
+          } catch {
+            setUserMap({});
+          }
+        } else {
+          setUserMap({});
+        }
+      } catch {
+        toast({
+          title: "Lỗi tải doanh thu",
+          description: "Không thể tải dữ liệu thanh toán.",
+          variant: "destructive",
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+    fetchAll();
+  }, [toast]);
+
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat('vi-VN', {
       style: 'currency',
@@ -53,60 +143,96 @@ const Revenue = () => {
           <p className="text-muted-foreground mt-2">Theo dõi doanh thu và xu hướng tăng trưởng</p>
         </div>
 
-        {/* Summary Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+          <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-sm font-medium text-foreground">Tổng doanh thu (thực tế)</span>
+              <span className="text-xs font-medium text-secondary bg-secondary/10 px-2 py-1 rounded-full">Realtime</span>
+            </div>
+            <p className="text-3xl font-bold text-foreground">{loading ? "Đang tải…" : fmt(totalRevenue)}</p>
+            <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
+              <TrendingUp className="h-4 w-4" />
+              Dữ liệu từ /api/Payment (Success)
+            </p>
+          </div>
+        </div>
+
+        {/* Summary Cards — doanh thu theo từng gói */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
           <div className="bg-gradient-to-br from-secondary to-emerald-600 text-white p-6 rounded-xl shadow-lg">
             <DollarSign className="h-8 w-8 mb-3 opacity-80" />
-            <p className="text-sm opacity-90 mb-1">Tổng doanh thu tháng này</p>
-            <p className="text-3xl font-bold">{formatCurrency(revenueData.total)}</p>
+            <p className="text-sm opacity-90 mb-1">Tổng doanh thu (thực tế)</p>
+            <p className="text-3xl font-bold">{loading ? "Đang tải…" : fmt(totalRevenue)}</p>
             <p className="text-sm mt-2 opacity-90 flex items-center gap-1">
               <TrendingUp className="h-4 w-4" />
-              +{revenueData.growth}% so với tháng trước
+              Theo dữ liệu giao dịch thành công
             </p>
           </div>
+          {["daily", "weekly", "monthly"].map((k) => {
+            const s = planStats.find((p) => p.key === k);
+            if (!s) return <div key={k} className="bg-card p-6 rounded-xl shadow-sm border border-border"><div className="h-16 bg-muted rounded animate-pulse" /></div>;
+            const bg = s.bgColor; const color = s.color; const border = s.borderColor;
+            return (
+              <div key={k} className={cn("bg-card p-6 rounded-xl shadow-sm border", border)}>
+                <div className="flex items-center justify-between mb-3">
+                  <span className="text-2xl">{s.emoji}</span>
+                  <span className={cn("text-xs font-medium px-2 py-1 rounded-full border", bg, color, border)}>
+                    {s.label}
+                  </span>
+                </div>
+                <p className={cn("text-sm font-medium mb-1", color)}>Doanh thu {s.label}</p>
+                <p className={cn("text-2xl font-bold", color)}>{fmt(s.revenue)}</p>
+                <p className="text-xs text-muted-foreground mt-2">{s.count} giao dịch</p>
+              </div>
+            );
+          })}
+        </div>
 
-          <div className="bg-card p-6 rounded-xl shadow-sm border border-primary">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-2xl">💎</span>
-              <span className="text-xs font-medium text-primary bg-primary/10 px-2 py-1 rounded-full">
-                Premium (B2C)
-              </span>
+        <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+          <h2 className="text-xl font-bold text-foreground mb-6">Lịch sử doanh thu</h2>
+          {loading ? (
+            <div className="space-y-3">
+              {[1,2,3].map((i) => <div key={i} className="h-24 bg-muted rounded-lg animate-pulse" />)}
             </div>
-            <p className="text-sm text-primary font-medium mb-1">Doanh thu Premium</p>
-            <p className="text-2xl font-bold text-primary">{formatCurrency(revenueData.byPlan.b2c)}</p>
-            <div className="text-xs text-primary mt-2 space-y-1">
-              <p>• Personal: 29,000đ/tháng</p>
-              <p>• Family: 49,000đ/tháng</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="pb-2 pr-4 font-medium">Mã GD</th>
+                    <th className="pb-2 pr-4 font-medium">User</th>
+                    <th className="pb-2 pr-4 font-medium">Gói</th>
+                    <th className="pb-2 pr-4 font-medium">Provider</th>
+                    <th className="pb-2 pr-4 font-medium text-right">Số tiền</th>
+                    <th className="pb-2 font-medium">Thời gian</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentPayments.map((p) => {
+                    const rawKey = getPlanKey(p);
+                    const meta = PLAN_META[rawKey] ?? PLAN_META.other;
+                    const userName = (p.userId && userMap[p.userId]) ? userMap[p.userId] : `User #${p.userId ?? "-"}`;
+                    return (
+                      <tr key={p.paymentId} className="border-b border-border/50 hover:bg-muted/40 transition-colors">
+                        <td className="py-2 pr-4 font-mono text-xs text-muted-foreground">#{p.paymentId}</td>
+                        <td className="py-2 pr-4">{userName}</td>
+                        <td className="py-2 pr-4">
+                          <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium border", meta.bgColor, meta.color, meta.borderColor)}>
+                            {meta.emoji} {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-4">{p.provider}</td>
+                        <td className="py-2 pr-4 text-right font-semibold">{fmt(getAmount(p))}</td>
+                        <td className="py-2 text-xs text-muted-foreground">
+                          {new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
             </div>
-            <p className="text-xs text-primary/80 mt-2">26.7% tổng doanh thu Q1</p>
-          </div>
-
-          <div className="bg-card p-6 rounded-xl shadow-sm border border-purple-200">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-2xl">🏢</span>
-              <span className="text-xs font-medium text-purple-600 bg-purple-50 px-2 py-1 rounded-full">
-                B2B
-              </span>
-            </div>
-            <p className="text-sm text-muted-foreground mb-1">Doanh thu B2B Licensing</p>
-            <p className="text-2xl font-bold text-foreground">{formatCurrency(revenueData.byPlan.b2b)}</p>
-            <p className="text-xs text-muted-foreground mt-1">Chưa có khách hàng</p>
-            <p className="text-xs text-muted-foreground mt-1">0% tổng doanh thu</p>
-          </div>
-
-          <div className="bg-card p-6 rounded-xl shadow-sm border-2 border-secondary">
-            <div className="flex items-center justify-between mb-3">
-              <span className="text-2xl">📢</span>
-              <span className="text-xs font-medium text-secondary bg-secondary/10 px-2 py-1 rounded-full">
-                Ads ⭐
-                Ads
-              </span>
-            </div>
-            <p className="text-sm text-secondary font-medium mb-1">Doanh thu Quảng cáo (Chính)</p>
-            <p className="text-2xl font-bold text-secondary">{formatCurrency(revenueData.byPlan.ads)}</p>
-            <p className="text-xs text-secondary mt-1">Banner + In-line + Pop-up × 3 tháng</p>
-            <p className="text-xs text-secondary/80 mt-2">🎯 73.3% tổng doanh thu Q1</p>
-          </div>
+          )}
         </div>
 
         {/* Revenue Chart */}
@@ -236,31 +362,48 @@ const Revenue = () => {
                   <p>• Pop-up: 599,000đ/tháng × 3 = 1,797,000đ</p>
                 </div>
               </div>
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-foreground">Premium Subscription (B2C)</span>
-                  <span className="text-sm font-bold text-primary">26.7%</span>
-                </div>
-                <div className="h-3 bg-muted rounded-full overflow-hidden">
-                  <div className="h-full bg-primary rounded-full" style={{ width: "26.7%" }}></div>
-                </div>
-                <div className="mt-2 text-xs text-muted-foreground space-y-1">
-                  <p>• Personal: 29,000đ/tháng</p>
-                  <p>• Family: 49,000đ/tháng</p>
-                </div>
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-medium text-foreground">Gói Ngày</span>
+                <span className="text-sm font-bold text-orange-600">
+                  {(() => { const s = planStats.find(p => p.key === "daily"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return `${pct.toFixed(1)}%`; })()}
+                </span>
               </div>
-              <div>
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-foreground">B2B Licensing</span>
-                  <span className="text-sm font-bold text-foreground">0%</span>
-                </div>
-                <div className="h-3 bg-muted rounded-full overflow-hidden">
-                  <div className="h-full bg-purple-500 rounded-full" style={{ width: "0%" }}></div>
-                </div>
-                <div className="mt-2 text-xs text-muted-foreground">
-                  <p>Chưa có khách hàng B2B</p>
-                </div>
+              <div className="h-3 bg-muted rounded-full overflow-hidden">
+                <div className="h-full bg-orange-500 rounded-full" style={{ width: `${(() => { const s = planStats.find(p => p.key === "daily"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return pct; })()}%` }}></div>
               </div>
+              <div className="mt-2 text-xs text-muted-foreground">
+                <p>{fmt(planStats.find(p=>p.key==="daily")?.revenue ?? 0)}</p>
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-medium text-foreground">Gói Tuần</span>
+                <span className="text-sm font-bold text-blue-600">
+                  {(() => { const s = planStats.find(p => p.key === "weekly"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return `${pct.toFixed(1)}%`; })()}
+                </span>
+              </div>
+              <div className="h-3 bg-muted rounded-full overflow-hidden">
+                <div className="h-full bg-blue-600 rounded-full" style={{ width: `${(() => { const s = planStats.find(p => p.key === "weekly"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return pct; })()}%` }}></div>
+              </div>
+              <div className="mt-2 text-xs text-muted-foreground">
+                <p>{fmt(planStats.find(p=>p.key==="weekly")?.revenue ?? 0)}</p>
+              </div>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <span className="text-sm font-medium text-foreground">Gói Tháng</span>
+                <span className="text-sm font-bold text-emerald-600">
+                  {(() => { const s = planStats.find(p => p.key === "monthly"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return `${pct.toFixed(1)}%`; })()}
+                </span>
+              </div>
+              <div className="h-3 bg-muted rounded-full overflow-hidden">
+                <div className="h-full bg-emerald-600 rounded-full" style={{ width: `${(() => { const s = planStats.find(p => p.key === "monthly"); const pct = s && totalRevenue > 0 ? (s.revenue/totalRevenue)*100 : 0; return pct; })()}%` }}></div>
+              </div>
+              <div className="mt-2 text-xs text-muted-foreground">
+                <p>{fmt(planStats.find(p=>p.key==="monthly")?.revenue ?? 0)}</p>
+              </div>
+            </div>
             </div>
           </div>
 

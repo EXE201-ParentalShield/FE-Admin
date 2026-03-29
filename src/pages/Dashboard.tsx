@@ -1,67 +1,172 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
-import { Users, Smartphone, DollarSign, TrendingUp, Award } from "lucide-react";
+import { Users, Smartphone, DollarSign, TrendingUp, Award, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { useEffect, useState } from "react";
+import { useToast } from "@/hooks/use-toast";
+import { paymentService, type Payment } from "@/services/paymentService";
+import { userService } from "@/services/userService";
+import { deviceService } from "@/services/deviceService";
 
-const Dashboard = () => {
-  // Mock data - sẽ thay bằng API thực tế
-  const stats = {
-    totalUsers: 1071, // 391 freemium + 680 premium + 0 b2b
-    totalParents: 1071, // Same as totalUsers - all users are parents
-    totalChildren: 1543,
-    totalDevices: 2891,
-    monthlyRevenue: 53954891, // VND - Q1/2026: B2C 14,432,891 + Ads 39,522,000
-    activeSubscriptions: 680, // Only premium subscribers
-  };
+// ─── Types ────────────────────────────────────────────────────────────────────
+interface PlanStat {
+  label: string;
+  revenue: number;
+  count: number;
+  color: string;
+  bgColor: string;
+  borderColor: string;
+  emoji: string;
+}
 
-  const subscriptionData = {
-    freemium: { count: 391, percentage: 31.4, revenue: 0 },
-    premium: { 
-      count: 680, 
-      percentage: 54.6, 
-      revenue: 14432891, // Total B2C Q1/2026 from spreadsheet
-      personal: { count: 400, revenue: 7787884 }, // Personal Q1: Monthly 3,899,224 + Quarterly 3,034,864 + Lifetime 853,796
-      family: { count: 280, revenue: 6645007 }    // Family Q1: Monthly 2,823,576 + Quarterly 2,669,912 + Lifetime 1,151,520
-    },
-    b2b: { count: 0, percentage: 0, revenue: 0 }, // B2B currently 0
-    ads: { revenue: 39522000 } // Ads Q1/2026: Banner 799k + In-line 199k + Pop-up 599k = 1,597k/month × 3 months = 4,791k per type × 8.27 = 39,522k
-  };
+// ─── Plan classifier ──────────────────────────────────────────────────────────
+// Thứ tự ưu tiên: tuần trước tháng (tránh "tháng" match vào "tuần")
+function getPlanKey(p: Payment): string {
+  const raw = ((p.description ?? "") + " " + (p.plan ?? "")).toLowerCase();
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat('vi-VN', {
-      style: 'currency',
-      currency: 'VND',
-    }).format(amount);
-  };
+  if (raw.includes("ngày") || raw.includes("ngay") || raw.includes("day") || raw.includes("daily"))
+    return "daily";
+  if (raw.includes("tuần") || raw.includes("tuan") || raw.includes("week"))
+    return "weekly";
+  if (raw.includes("tháng") || raw.includes("thang") || raw.includes("month"))
+    return "monthly";
+  return "other";
+}
 
-  const StatCard = ({ 
-    icon: Icon, 
-    title, 
-    value, 
-    change, 
-    color 
-  }: { 
-    icon: any; 
-    title: string; 
-    value: string | number; 
-    change?: string; 
-    color: string;
-  }) => (
-    <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
-      <div className="flex items-center justify-between mb-4">
-        <div className={cn("p-3 rounded-lg", color)}>
-          <Icon className="h-6 w-6 text-white" />
-        </div>
-        {change && (
-          <span className="text-sm font-medium text-secondary flex items-center gap-1">
-            <TrendingUp className="h-4 w-4" />
-            {change}
-          </span>
-        )}
+const PLAN_META: Record<string, Omit<PlanStat, "revenue" | "count">> = {
+  daily:   { label: "Gói Ngày",  emoji: "⚡", color: "text-orange-600",  bgColor: "bg-orange-50",  borderColor: "border-orange-300"  },
+  weekly:  { label: "Gói Tuần",  emoji: "🔷", color: "text-blue-600",    bgColor: "bg-blue-50",    borderColor: "border-blue-300"    },
+  monthly: { label: "Gói Tháng", emoji: "💎", color: "text-emerald-600", bgColor: "bg-emerald-50", borderColor: "border-emerald-300" },
+  other:   { label: "Khác",      emoji: "🔘", color: "text-slate-600",   bgColor: "bg-slate-50",   borderColor: "border-slate-300"   },
+};
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+const fmt = (n: number) =>
+  new Intl.NumberFormat("vi-VN", { style: "currency", currency: "VND" }).format(n);
+
+const getAmount = (p: Payment): number => {
+  const n = Number(p.amount ?? p.totalAmount ?? p.price ?? 0);
+  return Number.isFinite(n) ? n : 0;
+};
+
+// ─── StatCard ─────────────────────────────────────────────────────────────────
+const StatCard = ({
+  icon: Icon, title, value, change, color,
+}: {
+  icon: LucideIcon; title: string; value: string | number; change?: string; color: string;
+}) => (
+  <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+    <div className="flex items-center justify-between mb-4">
+      <div className={cn("p-3 rounded-lg", color)}>
+        <Icon className="h-6 w-6 text-white" />
       </div>
-      <h3 className="text-muted-foreground text-sm font-medium">{title}</h3>
-      <p className="text-2xl font-bold text-foreground mt-1">{value}</p>
+      {change && (
+        <span className="text-sm font-medium text-secondary flex items-center gap-1">
+          <TrendingUp className="h-4 w-4" />
+          {change}
+        </span>
+      )}
     </div>
-  );
+    <h3 className="text-muted-foreground text-sm font-medium">{title}</h3>
+    <p className="text-2xl font-bold text-foreground mt-1">{value}</p>
+  </div>
+);
+
+// ─── Dashboard ────────────────────────────────────────────────────────────────
+const Dashboard = () => {
+  const { toast } = useToast();
+
+  const activeSubscriptions = 680;
+  const [usersCount, setUsersCount]         = useState(0);
+  const [parentCount, setParentCount]       = useState(0);
+  const [childrenCount, setChildrenCount]   = useState(0);
+  const [devicesCount, setDevicesCount]     = useState(0);
+
+  const [loading, setLoading]           = useState(true);
+  const [totalRevenue, setTotalRevenue] = useState(0);
+  const [planStats, setPlanStats]       = useState<PlanStat[]>([]);
+  const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
+  const [topPlan, setTopPlan] = useState<PlanStat | null>(null);
+  const [totalSuccessCount, setTotalSuccessCount] = useState(0);
+
+  useEffect(() => {
+    const fetchPayments = async () => {
+      setLoading(true);
+      try {
+        const list = await paymentService.getPayments();
+
+        // ✅ Chỉ tính giao dịch Success
+        const success = list.filter(
+          (p) => (p.status ?? "").toLowerCase() === "success"
+        );
+
+        // ✅ Gom nhóm theo gói từ description
+        const map: Record<string, PlanStat> = {};
+        for (const key of Object.keys(PLAN_META)) {
+          map[key] = { ...PLAN_META[key], revenue: 0, count: 0 };
+        }
+
+        for (const p of success) {
+          const key    = getPlanKey(p);
+          const bucket = map[key] ?? map["other"];
+          bucket.revenue += getAmount(p);
+          bucket.count   += 1;
+        }
+
+        const sorted = Object.values(map)
+          .filter((s) => s.count > 0)
+          .sort((a, b) => b.revenue - a.revenue);
+
+        // ✅ Tổng doanh thu từ API thực tế
+        const total = success.reduce((sum, p) => sum + getAmount(p), 0);
+        const topByCount = Object.values(map)
+          .filter((s) => s.count > 0)
+          .sort((a, b) => b.count - a.count)[0] ?? null;
+
+        setTotalRevenue(total);
+        setPlanStats(sorted);
+        setTopPlan(topByCount);
+        setTotalSuccessCount(success.length);
+        setRecentPayments(
+          [...success]
+            .sort(
+              (a, b) =>
+                new Date(b.paidAt ?? b.createdAt ?? 0).getTime() -
+                new Date(a.paidAt ?? a.createdAt ?? 0).getTime()
+            )
+            .slice(0, 10)
+        );
+
+        // ── Users & Devices counts ────────────────────────────────────────────
+        try {
+          const [parents, children, devices] = await Promise.all([
+            userService.getUsers({ role: "Parent" }),
+            userService.getUsers({ role: "Child" }),
+            deviceService.getDevices(),
+          ]);
+          setParentCount(parents.length);
+          setChildrenCount(children.length);
+          setUsersCount(parents.length + children.length);
+          setDevicesCount(devices.length);
+        } catch {
+          toast({
+            title: "Lỗi tải thống kê",
+            description: "Không thể tải tổng số user hoặc thiết bị.",
+            variant: "destructive",
+          });
+        }
+      } catch {
+        toast({
+          title: "Lỗi tải doanh thu",
+          description: "Không thể tải dữ liệu thanh toán.",
+          variant: "destructive",
+        });
+      } finally {
+        setLoading(false);
+      }
+    };
+
+    fetchPayments();
+  }, [toast]);
 
   return (
     <AdminLayout>
@@ -74,161 +179,145 @@ const Dashboard = () => {
 
         {/* Stats Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <StatCard
-            icon={Users}
-            title="Tổng số User"
-            value={stats.totalUsers.toLocaleString()}
-            change="+12%"
-            color="bg-primary"
-          />
-          <StatCard
-            icon={Smartphone}
-            title="Thiết bị kết nối"
-            value={stats.totalDevices.toLocaleString()}
-            change="+8%"
-            color="bg-purple-500"
-          />
+          <StatCard icon={Users}      title="Tổng số User"           value={usersCount.toLocaleString()}               change="+12%" color="bg-primary"    />
+          <StatCard icon={Smartphone} title="Thiết bị kết nối"       value={devicesCount.toLocaleString()}             change="+8%"  color="bg-purple-500" />
           <StatCard
             icon={DollarSign}
-            title="Doanh thu tháng này"
-            value={formatCurrency(stats.monthlyRevenue)}
+            title="Tổng doanh thu (thực tế)"
+            value={loading ? "Đang tải…" : fmt(totalRevenue)}
             change="+15%"
             color="bg-secondary"
           />
-          <StatCard
-            icon={Award}
-            title="Subscription hoạt động"
-            value={stats.activeSubscriptions.toLocaleString()}
-            change="+6%"
-            color="bg-orange-500"
-          />
+          <StatCard icon={Award}      title="Subscription hoạt động" value={activeSubscriptions.toLocaleString()}       change="+6%"  color="bg-orange-500" />
         </div>
 
-        {/* Subscription Distribution */}
+        <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+          <h2 className="text-xl font-bold text-foreground mb-4">Gói nâng cấp được sử dụng nhiều nhất</h2>
+          {loading ? (
+            <div className="h-16 bg-muted rounded-lg animate-pulse" />
+          ) : topPlan ? (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <span>{topPlan.emoji}</span>
+                  <span className="font-semibold text-foreground">{topPlan.label}</span>
+                  <span className={cn("px-2 py-0.5 text-xs rounded-full border font-medium", topPlan.bgColor, topPlan.color, topPlan.borderColor)}>
+                    Gói phổ biến nhất ⭐
+                  </span>
+                </div>
+                <span className="text-sm text-muted-foreground">{topPlan.count} giao dịch</span>
+              </div>
+              <div className="relative h-3 bg-muted rounded-full overflow-hidden">
+                <div
+                  className={cn("absolute h-full rounded-full transition-all duration-700", topPlan.color.replace("text-", "bg-"))}
+                  style={{ width: `${totalSuccessCount > 0 ? (topPlan.count / totalSuccessCount) * 100 : 0}%` }}
+                />
+              </div>
+              <div className="flex justify-between mt-1 text-sm">
+                <span className="text-muted-foreground">
+                  {totalSuccessCount > 0 ? ((topPlan.count / totalSuccessCount) * 100).toFixed(1) : "0.0"}% tổng giao dịch
+                </span>
+                <span className={cn("font-semibold", topPlan.color)}>{fmt(topPlan.revenue)}</span>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">Chưa có dữ liệu giao dịch thành công</p>
+          )}
+        </div>
+
+        {/* Revenue by Plan */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Popular Plans */}
+
+          {/* Left: bar breakdown */}
           <div className="bg-card p-6 rounded-xl shadow-sm border border-border h-fit">
             <h2 className="text-xl font-bold text-foreground mb-6">Doanh thu từng gói</h2>
-            <div className="space-y-3">
-              {/* Premium - Most Popular & Highest Revenue */}
-              <div className="relative">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-3">
-                    <div className="w-3 h-3 rounded-full bg-primary"></div>
-                    <span className="font-semibold text-foreground">Gói Premium</span>
-                    <span className="px-2 py-1 text-xs font-medium bg-primary/10 text-primary rounded-full">
-                      Gói được sử dụng nhiều nhất ⭐
-                    </span>
-                  </div>
-                  <span className="text-sm text-muted-foreground">{subscriptionData.premium.count} users</span>
-                </div>
-                <div className="relative h-3 bg-muted rounded-full overflow-hidden">
-                  <div 
-                    className="absolute h-full bg-primary rounded-full transition-all"
-                    style={{ width: `${subscriptionData.premium.percentage}%` }}
-                  ></div>
-                </div>
-                <div className="flex justify-between mt-2 text-sm">
-                  <span className="text-muted-foreground">{subscriptionData.premium.percentage}% tổng users</span>
-                  <span className="font-medium text-primary">{formatCurrency(subscriptionData.premium.revenue)}</span>
-                </div>
-                <div className="mt-3 pt-3 border-t border-border space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">• Personal (29,000đ/tháng)</span>
-                    <span className="font-medium text-foreground">{subscriptionData.premium.personal.count} users</span>
-                  </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-muted-foreground">• Family (49,000đ/tháng)</span>
-                    <span className="font-medium text-foreground">{subscriptionData.premium.family.count} users</span>
-                  </div>
-                </div>
-              </div>
 
-              {/* Freemium */}
-              <div className="relative">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-3">
-                    <div className="w-3 h-3 rounded-full bg-muted-foreground"></div>
-                    <span className="font-semibold text-foreground">Gói Freemium</span>
-                  </div>
-                  <span className="text-sm text-muted-foreground">{subscriptionData.freemium.count} users</span>
-                </div>
-                <div className="relative h-3 bg-muted rounded-full overflow-hidden">
-                  <div 
-                    className="absolute h-full bg-muted-foreground rounded-full transition-all"
-                    style={{ width: `${subscriptionData.freemium.percentage}%` }}
-                  ></div>
-                </div>
-                <div className="flex justify-between mt-2 text-sm">
-                  <span className="text-muted-foreground">{subscriptionData.freemium.percentage}% tổng users</span>
-                  <span className="font-medium text-foreground">Miễn phí</span>
-                </div>
+            {loading && (
+              <div className="space-y-4">
+                {[1, 2, 3].map((i) => <div key={i} className="h-16 bg-muted rounded-lg animate-pulse" />)}
               </div>
+            )}
 
-              {/* B2B */}
-              <div className="relative">
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-3">
-                    <div className="w-3 h-3 rounded-full bg-purple-500"></div>
-                    <span className="font-semibold text-foreground">Gói B2B/Trường học</span>
-                  </div>
-                  <span className="text-sm text-muted-foreground">{subscriptionData.b2b.count} tổ chức</span>
-                </div>
-                <div className="relative h-3 bg-muted rounded-full overflow-hidden">
-                  <div 
-                    className="absolute h-full bg-purple-500 rounded-full transition-all"
-                    style={{ width: `${subscriptionData.b2b.percentage}%` }}
-                  ></div>
-                </div>
-                <div className="flex justify-between mt-2 text-sm">
-                  <span className="text-muted-foreground">{subscriptionData.b2b.percentage}% tổng users</span>
-                  <span className="font-medium text-foreground">Chưa có khách hàng</span>
+            {!loading && planStats.length === 0 && (
+              <p className="text-sm text-muted-foreground text-center py-8">
+                Chưa có giao dịch thành công nào
+              </p>
+            )}
+
+            {!loading && planStats.length > 0 && (
+              <div className="space-y-4">
+                {planStats.map((plan, idx) => {
+                  const pct = totalRevenue > 0 ? (plan.revenue / totalRevenue) * 100 : 0;
+                  return (
+                    <div key={plan.label}>
+                      <div className="flex items-center justify-between mb-1">
+                        <div className="flex items-center gap-2">
+                          <span>{plan.emoji}</span>
+                          <span className="font-semibold text-sm text-foreground">{plan.label}</span>
+                          {idx === 0 && (
+                            <span className={cn("px-2 py-0.5 text-xs rounded-full border font-medium", plan.bgColor, plan.color, plan.borderColor)}>
+                              Cao nhất ⭐
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-sm text-muted-foreground">{plan.count} GD</span>
+                      </div>
+
+                      <div className="relative h-3 bg-muted rounded-full overflow-hidden">
+                        <div
+                          className={cn("absolute h-full rounded-full transition-all duration-700", plan.color.replace("text-", "bg-"))}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+
+                      <div className="flex justify-between mt-1 text-xs">
+                        <span className="text-muted-foreground">{pct.toFixed(1)}% tổng</span>
+                        <span className={cn("font-semibold", plan.color)}>{fmt(plan.revenue)}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                <div className="pt-4 border-t border-border flex items-center justify-between">
+                  <span className="text-sm font-semibold text-foreground">Tổng cộng</span>
+                  <span className="text-lg font-bold text-foreground">{fmt(totalRevenue)}</span>
                 </div>
               </div>
-            </div>
+            )}
           </div>
 
-          {/* Revenue Breakdown */}
+          {/* Right: detail cards */}
           <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
             <h2 className="text-xl font-bold text-foreground mb-6">Phân tích doanh thu</h2>
-            <div className="space-y-4">
-              <div className="p-4 bg-secondary/10 rounded-lg border-2 border-secondary">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-secondary">Quảng cáo ⭐</span>
-                  <span className="text-xs text-secondary font-bold">73.3%</span>
-                </div>
-                <p className="text-2xl font-bold text-secondary">{formatCurrency(subscriptionData.ads.revenue)}</p>
-                <p className="text-xs text-secondary mt-1">Banner (799k) + In-line (199k) + Pop-up (599k) × 3 tháng</p>
-              </div>
 
-              <div className="p-4 bg-primary/10 rounded-lg border border-primary">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-primary">Gói Premium (B2C)</span>
-                  <span className="text-xs text-primary">26.7%</span>
-                </div>
-                <p className="text-2xl font-bold text-primary">{formatCurrency(subscriptionData.premium.revenue)}</p>
-                <div className="mt-2 space-y-1">
-                  <p className="text-xs text-primary">• Personal (29,000đ/tháng): {formatCurrency(subscriptionData.premium.personal.revenue)}</p>
-                  <p className="text-xs text-primary">• Family (49,000đ/tháng): {formatCurrency(subscriptionData.premium.family.revenue)}</p>
-                </div>
+            {loading ? (
+              <div className="space-y-3">
+                {[1, 2, 3].map((i) => <div key={i} className="h-24 bg-muted rounded-lg animate-pulse" />)}
               </div>
+            ) : (
+              <div className="space-y-3">
+                {planStats.map((plan) => {
+                  const pct = totalRevenue > 0 ? (plan.revenue / totalRevenue) * 100 : 0;
+                  return (
+                    <div key={plan.label} className={cn("p-4 rounded-lg border-2", plan.bgColor, plan.borderColor)}>
+                      <div className="flex items-center justify-between mb-1">
+                        <span className={cn("text-sm font-medium", plan.color)}>
+                          {plan.emoji} {plan.label}
+                        </span>
+                        <span className={cn("text-xs font-bold", plan.color)}>{pct.toFixed(1)}%</span>
+                      </div>
+                      <p className={cn("text-2xl font-bold", plan.color)}>{fmt(plan.revenue)}</p>
+                      <p className="text-xs text-muted-foreground mt-1">{plan.count} giao dịch thành công</p>
+                    </div>
+                  );
+                })}
 
-              <div className="p-4 bg-purple-50 rounded-lg border border-purple-200">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-sm font-medium text-purple-900">Gói B2B Licensing</span>
-                  <span className="text-xs text-purple-700">0%</span>
-                </div>
-                <p className="text-2xl font-bold text-purple-900">{formatCurrency(subscriptionData.b2b.revenue)}</p>
-                <p className="text-xs text-purple-700 mt-1">Chưa có khách hàng</p>
-              </div>
-
-              <div className="pt-4 border-t border-border">
-                <div className="flex items-center justify-between">
-                  <span className="text-sm font-semibold text-foreground">Tổng doanh thu Q1/2026</span>
-                  <span className="text-xl font-bold text-foreground">{formatCurrency(stats.monthlyRevenue)}</span>
+                <div className="pt-4 border-t border-border flex items-center justify-between">
+                  <span className="text-sm font-semibold text-foreground">Tổng doanh thu</span>
+                  <span className="text-xl font-bold text-foreground">{fmt(totalRevenue)}</span>
                 </div>
               </div>
-            </div>
+            )}
           </div>
         </div>
 
@@ -239,23 +328,64 @@ const Dashboard = () => {
             <div className="text-center p-4 bg-gradient-to-br from-primary/20 to-primary/10 rounded-lg border border-primary/20">
               <Users className="h-8 w-8 text-primary mx-auto mb-2" />
               <p className="text-sm text-primary font-medium">Phụ huynh</p>
-              <p className="text-3xl font-bold text-foreground mt-1">{stats.totalParents}</p>
+              <p className="text-3xl font-bold text-foreground mt-1">{parentCount}</p>
               <p className="text-xs text-muted-foreground mt-1">100% tổng users</p>
             </div>
             <div className="text-center p-4 bg-gradient-to-br from-pink-50 to-pink-100 rounded-lg border border-pink-200">
               <Users className="h-8 w-8 text-pink-600 mx-auto mb-2" />
               <p className="text-sm text-pink-700 font-medium">Trẻ em được quản lý</p>
-              <p className="text-3xl font-bold text-pink-900 mt-1">{stats.totalChildren}</p>
+              <p className="text-3xl font-bold text-pink-900 mt-1">{childrenCount}</p>
               <p className="text-xs text-pink-600 mt-1">Trung bình 1.8 trẻ/phụ huynh</p>
             </div>
             <div className="text-center p-4 bg-gradient-to-br from-purple-50 to-purple-100 rounded-lg border border-purple-200">
               <Smartphone className="h-8 w-8 text-purple-600 mx-auto mb-2" />
               <p className="text-sm text-purple-700 font-medium">Thiết bị</p>
-              <p className="text-3xl font-bold text-purple-900 mt-1">{stats.totalDevices}</p>
+              <p className="text-3xl font-bold text-purple-900 mt-1">{devicesCount}</p>
               <p className="text-xs text-purple-600 mt-1">Trung bình 3.4 thiết bị/gia đình</p>
             </div>
           </div>
         </div>
+
+        {/* Recent Transactions */}
+        {!loading && recentPayments.length > 0 && (
+          <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+            <h2 className="text-xl font-bold text-foreground mb-4">Giao dịch gần đây</h2>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="border-b border-border text-left text-muted-foreground">
+                    <th className="pb-2 pr-4 font-medium">Mã GD</th>
+                    <th className="pb-2 pr-4 font-medium">Gói</th>
+                    <th className="pb-2 pr-4 font-medium">Provider</th>
+                    <th className="pb-2 pr-4 font-medium text-right">Số tiền</th>
+                    <th className="pb-2 font-medium">Thời gian</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {recentPayments.map((p) => {
+                    const key  = getPlanKey(p);
+                    const meta = PLAN_META[key] ?? PLAN_META["other"];
+                    return (
+                      <tr key={p.paymentId} className="border-b border-border/50 hover:bg-muted/40 transition-colors">
+                        <td className="py-2 pr-4 font-mono text-xs text-muted-foreground">#{p.paymentId}</td>
+                        <td className="py-2 pr-4">
+                          <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium border", meta.bgColor, meta.color, meta.borderColor)}>
+                            {meta.emoji} {meta.label}
+                          </span>
+                        </td>
+                        <td className="py-2 pr-4">{p.provider}</td>
+                        <td className="py-2 pr-4 text-right font-semibold">{fmt(getAmount(p))}</td>
+                        <td className="py-2 text-xs text-muted-foreground">
+                          {new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </AdminLayout>
   );

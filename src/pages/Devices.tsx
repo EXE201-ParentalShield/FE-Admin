@@ -570,7 +570,6 @@ const Devices = () => {
                 <tbody className="divide-y divide-border">
                   {filteredDevices.map(device => {
                     const DevIcon = getDeviceIcon(device.deviceType);
-                    const thisLocking = lockingId === device.deviceId;
                     return (
                       <tr key={device.deviceId} className="hover:bg-muted/40 transition-colors group">
                         {/* Thiết bị */}
@@ -635,17 +634,7 @@ const Devices = () => {
                               className="p-2 hover:bg-blue-100 rounded-lg transition text-muted-foreground hover:text-blue-600" title="Chỉnh sửa"
                             ><Pencil className="h-4 w-4" /></button>
 
-                            {thisLocking ? (
-                              <div className="p-2"><Loader2 className="h-4 w-4 animate-spin text-muted-foreground" /></div>
-                            ) : device.isLocked ? (
-                              <button onClick={() => handleUnlock(device)}
-                                className="p-2 hover:bg-emerald-100 rounded-lg transition text-muted-foreground hover:text-emerald-600" title="Mở khóa"
-                              ><Unlock className="h-4 w-4" /></button>
-                            ) : (
-                              <button onClick={() => handleLock(device)}
-                                className="p-2 hover:bg-orange-100 rounded-lg transition text-muted-foreground hover:text-orange-600" title="Khóa"
-                              ><Lock className="h-4 w-4" /></button>
-                            )}
+                            
 
                             <button onClick={() => openDelete(device)}
                               className="p-2 hover:bg-red-100 rounded-lg transition text-muted-foreground hover:text-red-600" title="Xóa"
