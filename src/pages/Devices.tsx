@@ -480,6 +480,18 @@ const Devices = () => {
     d.deviceType.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const [page, setPage] = useState(1);
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredDevices.length / pageSize));
+  const pageStartIndex = (page - 1) * pageSize;
+  const paginatedDevices = filteredDevices.slice(pageStartIndex, pageStartIndex + pageSize);
+
+  useEffect(() => { setPage(1); }, [searchTerm]);
+  useEffect(() => {
+    const tp = Math.max(1, Math.ceil(filteredDevices.length / pageSize));
+    if (page > tp) setPage(tp);
+  }, [filteredDevices.length]);
+
   /* ── Form helpers ── */
   const setC = (field: keyof DeviceFormData, value: any) => {
     setCreateForm(p => ({ ...p, [field]: value }));
@@ -568,7 +580,7 @@ const Devices = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
-                  {filteredDevices.map(device => {
+                  {paginatedDevices.map(device => {
                     const DevIcon = getDeviceIcon(device.deviceType);
                     return (
                       <tr key={device.deviceId} className="hover:bg-muted/40 transition-colors group">
@@ -650,8 +662,43 @@ const Devices = () => {
           )}
         </div>
 
-        {!isLoading && (
-          <p className="text-xs text-muted-foreground">Hiển thị {filteredDevices.length} / {devices.length} thiết bị</p>
+        {!isLoading && filteredDevices.length > 0 && (
+          <div className="flex items-center justify-between">
+            <p className="text-xs text-muted-foreground">
+              Hiển thị {paginatedDevices.length} / {filteredDevices.length} thiết bị
+            </p>
+            <div className="flex gap-1.5">
+              <button
+                onClick={() => setPage(p => Math.max(1, p - 1))}
+                disabled={page === 1}
+                className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                  page === 1 ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
+                )}
+              >
+                Trước
+              </button>
+              {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+                <button
+                  key={n}
+                  onClick={() => setPage(n)}
+                  className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                    page === n ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
+                  )}
+                >
+                  {n}
+                </button>
+              ))}
+              <button
+                onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+                disabled={page === totalPages}
+                className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                  page === totalPages ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
+                )}
+              >
+                Sau
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
