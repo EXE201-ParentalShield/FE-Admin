@@ -425,6 +425,18 @@ const Users = () => {
     u.username.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const [page, setPage] = useState(1);
+  const pageSize = 5;
+  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const pageStartIndex = (page - 1) * pageSize;
+  const paginatedUsers = filteredUsers.slice(pageStartIndex, pageStartIndex + pageSize);
+
+  useEffect(() => { setPage(1); }, [activeTab, searchTerm]);
+  useEffect(() => {
+    const tp = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+    if (page > tp) setPage(tp);
+  }, [filteredUsers.length]);
+
   const tabs = [
     { id: "organizations" as TabType, label: "Tổ chức",   icon: Building2, count: organizations.length },
     { id: "parents"       as TabType, label: "Phụ huynh", icon: UsersIcon, count: parentCount },
@@ -451,13 +463,12 @@ const Users = () => {
           <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Email</th>
           <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Điện thoại</th>
           {showRole && <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Vai trò</th>}
-          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Ngày tạo</th>
           <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trạng thái</th>
           <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Hành động</th>
         </tr>
       </thead>
       <tbody className="divide-y divide-border">
-        {filteredUsers.map((user) => (
+        {paginatedUsers.map((user) => (
           <tr key={user.userId} className="hover:bg-muted/40 transition-colors group">
             <td className="p-4">
               <div className="flex items-center gap-3">
@@ -479,7 +490,6 @@ const Users = () => {
                 </span>
               </td>
             )}
-            <td className="p-4 text-sm text-muted-foreground">{formatDate(user.createdAt)}</td>
             <td className="p-4 text-center">
               <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
                 user.isDeleted ? "bg-red-50 text-red-600 border border-red-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"
@@ -583,13 +593,39 @@ const Users = () => {
 
         {/* Pagination */}
         <div className="flex items-center justify-between">
-          <p className="text-xs text-muted-foreground">Hiển thị {filteredUsers.length} / {users.length} kết quả</p>
+          <p className="text-xs text-muted-foreground">
+            Hiển thị {paginatedUsers.length} / {filteredUsers.length} kết quả
+          </p>
           <div className="flex gap-1.5">
-            {["Trước","1","2","3","Sau"].map((label, i) => (
-              <button key={i} className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
-                label === "1" ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
-              )}>{label}</button>
+            <button
+              onClick={() => setPage(p => Math.max(1, p - 1))}
+              disabled={page === 1}
+              className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                page === 1 ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
+              )}
+            >
+              Trước
+            </button>
+            {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+              <button
+                key={n}
+                onClick={() => setPage(n)}
+                className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                  page === n ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
+                )}
+              >
+                {n}
+              </button>
             ))}
+            <button
+              onClick={() => setPage(p => Math.min(totalPages, p + 1))}
+              disabled={page === totalPages}
+              className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
+                page === totalPages ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
+              )}
+            >
+              Sau
+            </button>
           </div>
         </div>
       </div>
