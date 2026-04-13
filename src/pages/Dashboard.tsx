@@ -418,6 +418,7 @@ const Dashboard = () => {
   const [planStats, setPlanStats] = useState<PlanStat[]>([]);
   const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
   const [allSuccessPayments, setAllSuccessPayments] = useState<Payment[]>([]);
+  const [userMap, setUserMap] = useState<Record<number, string>>({});
   const [topPlan, setTopPlan] = useState<PlanStat | null>(null);
   const [totalSuccessCount, setTotalSuccessCount] = useState(0);
 
@@ -458,15 +459,38 @@ const Dashboard = () => {
         setTopPlan(topByCount);
         setTotalSuccessCount(success.length);
         setAllSuccessPayments(success);
-        setRecentPayments(
-          [...success]
-            .sort(
-              (a, b) =>
-                new Date(b.paidAt ?? b.createdAt ?? 0).getTime() -
-                new Date(a.paidAt ?? a.createdAt ?? 0).getTime()
-            )
-            .slice(0, 10)
+        // Map user IDs to user names
+        const recent = [...success]
+          .sort(
+            (a, b) =>
+              new Date(b.paidAt ?? b.createdAt ?? 0).getTime() -
+              new Date(a.paidAt ?? a.createdAt ?? 0).getTime()
+          )
+          .slice(0, 10);
+        setRecentPayments(recent);
+        const userIds = Array.from(
+          new Set(
+            recent
+              .map((p) => p.userId)
+              .filter((id): id is number => typeof id === "number")
+          )
         );
+        if (userIds.length > 0) {
+          try {
+            const users = await Promise.all(
+              userIds.map((id) => userService.getUserById(id))
+            );
+            const m: Record<number, string> = {};
+            for (const u of users) {
+              m[u.userId] = (u.fullName || u.username || `User #${u.userId}`).trim();
+            }
+            setUserMap(m);
+          } catch {
+            setUserMap({});
+          }
+        } else {
+          setUserMap({});
+        }
 
         try {
           const [parents, children, devices] = await Promise.all([
@@ -674,6 +698,7 @@ const Dashboard = () => {
                     <thead>
                       <tr className="border-b border-border text-left text-muted-foreground">
                         <th className="pb-2 pr-4 font-medium">Mã GD</th>
+                        <th className="pb-2 pr-4 font-medium">User</th>
                         <th className="pb-2 pr-4 font-medium">Gói</th>
                         <th className="pb-2 pr-4 font-medium">Provider</th>
                         <th className="pb-2 pr-4 font-medium text-right">Số tiền</th>
@@ -691,6 +716,9 @@ const Dashboard = () => {
                           >
                             <td className="py-2 pr-4 font-mono text-xs text-muted-foreground">
                               #{p.paymentId}
+                            </td>
+                            <td className="py-2 pr-4">
+                              {p.userId && userMap[p.userId] ? userMap[p.userId] : `User #${p.userId ?? "-"}`}
                             </td>
                             <td className="py-2 pr-4">
                               <span
