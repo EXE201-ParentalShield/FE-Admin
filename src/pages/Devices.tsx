@@ -14,10 +14,6 @@ import {
   type UpdateDeviceRequest,
 } from "@/services/deviceService";
 
-/* ============================================================
-   STATUS MAP  (status: string từ API — "Active", "Offline", "Locked")
-   0 = Offline | 1 = Active | 2 = Locked (dự phòng)
-============================================================ */
 const STATUS_LABEL: Record<string, string> = { "Active": "Hoạt động", "Offline": "Offline", "Locked": "Đã khóa", "Online": "Hoạt động", "1": "Hoạt động", "0": "Offline", "2": "Đã khóa" };
 const getStatusLabel = (status: number | string, isLocked: boolean) =>
   isLocked ? "Đã khóa" : (STATUS_LABEL[String(status)] ?? String(status));
@@ -74,9 +70,6 @@ const formatDate = (dateStr?: string | null) => {
   );
 };
 
-/* ============================================================
-   ANIMATED MODAL WRAPPER
-============================================================ */
 const Modal = ({
   open, onClose, children, maxWidth = "max-w-2xl",
 }: {
@@ -116,9 +109,6 @@ const Modal = ({
   );
 };
 
-/* ============================================================
-   FEEDBACK MODAL
-============================================================ */
 type FeedbackType = "success" | "create" | "edit" | "lock" | "unlock" | "delete";
 
 const FEEDBACK_CFG: Record<FeedbackType, {
@@ -215,9 +205,6 @@ const FeedbackModal = ({
   );
 };
 
-/* ============================================================
-   FIELD COMPONENT
-============================================================ */
 const Field = ({ label, required, error, children }: {
   label: string; required?: boolean; error?: string; children: React.ReactNode;
 }) => (
@@ -239,9 +226,6 @@ const inputCls = (err?: string) => cn(
   err ? "border-destructive focus:ring-destructive/30" : "border-input"
 );
 
-/* ============================================================
-   DEVICE FORM (dùng chung cho Create & Edit)
-============================================================ */
 type DeviceFormData = {
   parentId: string;
   username: string;
@@ -255,7 +239,6 @@ type DeviceFormData = {
   isLocked: boolean;
 };
 
-// ✅ FIX 1: Dùng Record<keyof DeviceFormData, string> thay vì Partial<DeviceFormData>
 type DeviceFormErrors = Partial<Record<keyof DeviceFormData, string>>;
 
 const EMPTY_FORM: DeviceFormData = {
@@ -266,15 +249,11 @@ const EMPTY_FORM: DeviceFormData = {
 
 const DEVICE_TYPES = ["Android", "iPhone", "iPad", "Tablet", "Laptop", "Other"];
 
-/* ============================================================
-   MAIN COMPONENT
-============================================================ */
 const Devices = () => {
   const [searchTerm, setSearchTerm]   = useState("");
   const [devices, setDevices]         = useState<Device[]>([]);
   const [isLoading, setIsLoading]     = useState(false);
 
-  // modals
   const [selectedDevice, setSelectedDevice] = useState<Device | null>(null);
   const [isDetailOpen,   setIsDetailOpen]   = useState(false);
   const [isCreateOpen,   setIsCreateOpen]   = useState(false);
@@ -282,20 +261,16 @@ const Devices = () => {
   const [isDeleteOpen,   setIsDeleteOpen]   = useState(false);
   const [deviceToDelete, setDeviceToDelete] = useState<Device | null>(null);
 
-  // loading states
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDeleting,   setIsDeleting]   = useState(false);
   const [lockingId,    setLockingId]    = useState<number | null>(null);
 
-  // forms
   const [createForm, setCreateForm] = useState<DeviceFormData>(EMPTY_FORM);
   const [editForm,   setEditForm]   = useState<DeviceFormData>(EMPTY_FORM);
 
-  // ✅ FIX 1: Sửa type của errors state
   const [createErrors, setCreateErrors] = useState<DeviceFormErrors>({});
   const [editErrors,   setEditErrors]   = useState<DeviceFormErrors>({});
 
-  // feedback
   const [feedback, setFeedback] = useState<{
     open: boolean; title: string; description: string; type: FeedbackType;
   }>({ open: false, title: "", description: "", type: "success" });
@@ -305,7 +280,6 @@ const Devices = () => {
 
   const { toast } = useToast();
 
-  /* ── Fetch ── */
   useEffect(() => { fetchDevices(); }, []);
 
   const fetchDevices = async () => {
@@ -322,7 +296,6 @@ const Devices = () => {
     } finally { setIsLoading(false); }
   };
 
-  /* ── Validation ── */
   const validateForm = (form: DeviceFormData, isCreate: boolean): DeviceFormErrors => {
     const errs: DeviceFormErrors = {};
     if (!form.deviceName.trim())     errs.deviceName     = "Tên thiết bị không được để trống";
@@ -336,7 +309,6 @@ const Devices = () => {
     return errs;
   };
 
-  /* ── Create ── */
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const errs = validateForm(createForm, true);
@@ -370,7 +342,6 @@ const Devices = () => {
     } finally { setIsSubmitting(false); }
   };
 
-  /* ── Edit ── */
   const openEdit = (device: Device) => {
     setSelectedDevice(device);
     setEditForm({
@@ -423,12 +394,10 @@ const Devices = () => {
     } finally { setIsSubmitting(false); }
   };
 
-  /* ── Lock / Unlock ── */
   const handleLock = async (device: Device) => {
     setLockingId(device.deviceId);
     try {
       const lockMsg = await deviceService.lockDevice(device.deviceId, "Blocked by admin");
-      // ✅ FIX 2: Ép kiểu updated thành Device, status là number (0=Offline, 1=Active, 2=Locked)
       const updated: Device = { ...device, isLocked: true, status: 2 };
       setDevices(prev => prev.map(d => d.deviceId === device.deviceId ? updated : d));
       if (selectedDevice?.deviceId === device.deviceId) setSelectedDevice(updated);
@@ -442,7 +411,6 @@ const Devices = () => {
     setLockingId(device.deviceId);
     try {
       const unlockMsg = await deviceService.unlockDevice(device.deviceId);
-      // ✅ FIX 2: Ép kiểu updated thành Device, status là number (0=Offline, 1=Active, 2=Locked)
       const updated: Device = { ...device, isLocked: false, status: 1 };
       setDevices(prev => prev.map(d => d.deviceId === device.deviceId ? updated : d));
       if (selectedDevice?.deviceId === device.deviceId) setSelectedDevice(updated);
@@ -452,7 +420,6 @@ const Devices = () => {
     } finally { setLockingId(null); }
   };
 
-  /* ── Delete ── */
   const openDelete = (device: Device) => {
     setDeviceToDelete(device);
     setIsDetailOpen(false);
@@ -492,7 +459,6 @@ const Devices = () => {
     if (page > tp) setPage(tp);
   }, [filteredDevices.length]);
 
-  /* ── Form helpers ── */
   const setC = (field: keyof DeviceFormData, value: any) => {
     setCreateForm(p => ({ ...p, [field]: value }));
     setCreateErrors(p => ({ ...p, [field]: undefined }));
@@ -502,9 +468,6 @@ const Devices = () => {
     setEditErrors(p => ({ ...p, [field]: undefined }));
   };
 
-  /* ============================================================
-     RENDER
-  ============================================================ */
   return (
     <AdminLayout>
       <div className="space-y-6">
@@ -573,7 +536,6 @@ const Devices = () => {
                   <tr>
                     <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Thiết bị</th>
                     <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Loại</th>
-                    <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Tình trạng</th>
                     <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Lần cuối online</th>
                     <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trạng thái</th>
                     <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Hành động</th>
@@ -604,24 +566,6 @@ const Devices = () => {
                             {device.deviceType}
                           </span>
                         </td>
-                        {/* Tình trạng */}
-                        <td className="p-4">
-                          <div className="space-y-1">
-                            {device.batteryLevel !== undefined && (
-                              <div className={cn("flex items-center gap-1.5 text-xs font-medium", getBatteryColor(device.batteryLevel))}>
-                                <Battery className="h-3 w-3" />{device.batteryLevel}%
-                              </div>
-                            )}
-                            {device.storageUsage !== undefined && (
-                              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                                <HardDrive className="h-3 w-3" />{device.storageUsage}%
-                              </div>
-                            )}
-                            {device.batteryLevel === undefined && device.storageUsage === undefined && (
-                              <span className="text-xs text-muted-foreground">—</span>
-                            )}
-                          </div>
-                        </td>
                         {/* Lần cuối */}
                         <td className="p-4">
                           <p className="text-sm text-muted-foreground">{formatDate(device.lastHeartbeat)}</p>
@@ -645,8 +589,6 @@ const Devices = () => {
                             <button onClick={() => openEdit(device)}
                               className="p-2 hover:bg-blue-100 rounded-lg transition text-muted-foreground hover:text-blue-600" title="Chỉnh sửa"
                             ><Pencil className="h-4 w-4" /></button>
-
-                            
 
                             <button onClick={() => openDelete(device)}
                               className="p-2 hover:bg-red-100 rounded-lg transition text-muted-foreground hover:text-red-600" title="Xóa"
@@ -702,9 +644,7 @@ const Devices = () => {
         )}
       </div>
 
-      {/* ══════════════════════════════════════════
-          MODAL CHI TIẾT
-      ══════════════════════════════════════════ */}
+      {/* MODAL CHI TIẾT */}
       <Modal open={isDetailOpen} onClose={() => setIsDetailOpen(false)}>
         {selectedDevice && (() => {
           const DevIcon = getDeviceIcon(selectedDevice.deviceType);
@@ -729,7 +669,6 @@ const Devices = () => {
 
               <div className="p-6 space-y-6">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                  {/* Info */}
                   <div className="space-y-4">
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Thông tin thiết bị</h3>
                     <div className="space-y-3">
@@ -747,11 +686,9 @@ const Devices = () => {
                     </div>
                   </div>
 
-                  {/* Status */}
                   <div className="space-y-4">
                     <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trạng thái & Tình trạng</h3>
                     <div className="space-y-3">
-                      {/* Status badge */}
                       <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                         <p className="text-xs text-muted-foreground mb-1">Trạng thái</p>
                         <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
@@ -762,7 +699,6 @@ const Devices = () => {
                         </span>
                       </div>
 
-                      {/* Battery */}
                       {selectedDevice.batteryLevel !== undefined && (
                         <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                           <p className="text-xs text-muted-foreground mb-1">Pin</p>
@@ -778,7 +714,6 @@ const Devices = () => {
                         </div>
                       )}
 
-                      {/* Storage */}
                       {selectedDevice.storageUsage !== undefined && (
                         <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                           <p className="text-xs text-muted-foreground mb-1">Bộ nhớ đã dùng</p>
@@ -792,13 +727,11 @@ const Devices = () => {
                         </div>
                       )}
 
-                      {/* Last heartbeat */}
                       <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                         <p className="text-xs text-muted-foreground mb-0.5">Lần cuối online</p>
                         <p className="text-sm font-medium text-foreground">{formatDate(selectedDevice.lastHeartbeat)}</p>
                       </div>
 
-                      {/* Lock reason */}
                       {selectedDevice.isLocked && selectedDevice.lockReason && (
                         <div className="bg-orange-50 border border-orange-200 rounded-lg px-3 py-2.5">
                           <p className="text-xs text-orange-600 mb-0.5">Lý do khóa</p>
@@ -846,9 +779,7 @@ const Devices = () => {
         })()}
       </Modal>
 
-      {/* ══════════════════════════════════════════
-          MODAL TẠO MỚI
-      ══════════════════════════════════════════ */}
+      {/* MODAL TẠO MỚI */}
       <Modal open={isCreateOpen} onClose={() => setIsCreateOpen(false)}>
         <>
           <div className="flex items-center justify-between p-6 border-b border-border">
@@ -860,7 +791,6 @@ const Devices = () => {
           </div>
 
           <form onSubmit={handleCreateSubmit} className="p-6 space-y-5" noValidate>
-            {/* Device type picker */}
             <div>
               <p className="text-sm font-medium text-foreground mb-2">Loại thiết bị <span className="text-destructive">*</span></p>
               <div className="grid grid-cols-3 gap-2">
@@ -916,7 +846,6 @@ const Devices = () => {
               </Field>
             </div>
 
-            {/* Locked toggle */}
             <div className="flex items-center gap-3 p-3 bg-muted/40 rounded-xl">
               <ShieldCheck className="h-5 w-5 text-muted-foreground shrink-0" />
               <div className="flex-1">
@@ -950,9 +879,7 @@ const Devices = () => {
         </>
       </Modal>
 
-      {/* ══════════════════════════════════════════
-          MODAL CHỈNH SỬA
-      ══════════════════════════════════════════ */}
+      {/* MODAL CHỈNH SỬA */}
       <Modal open={isEditOpen} onClose={() => setIsEditOpen(false)}>
         {selectedDevice && (
           <>
@@ -965,7 +892,6 @@ const Devices = () => {
             </div>
 
             <form onSubmit={handleEditSubmit} className="p-6 space-y-5" noValidate>
-              {/* Device type picker */}
               <div>
                 <p className="text-sm font-medium text-foreground mb-2">Loại thiết bị <span className="text-destructive">*</span></p>
                 <div className="grid grid-cols-3 gap-2">
@@ -1021,7 +947,6 @@ const Devices = () => {
                 </Field>
               </div>
 
-              {/* Locked toggle */}
               <div className="flex items-center gap-3 p-3 bg-muted/40 rounded-xl">
                 <ShieldCheck className="h-5 w-5 text-muted-foreground shrink-0" />
                 <div className="flex-1">
@@ -1056,9 +981,7 @@ const Devices = () => {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════
-          MODAL XÁC NHẬN XÓA
-      ══════════════════════════════════════════ */}
+      {/* MODAL XÁC NHẬN XÓA */}
       <Modal open={isDeleteOpen} onClose={() => setIsDeleteOpen(false)} maxWidth="max-w-md">
         {deviceToDelete && (
           <div className="p-6 space-y-5">
@@ -1094,9 +1017,7 @@ const Devices = () => {
         )}
       </Modal>
 
-      {/* ══════════════════════════════════════════
-          FEEDBACK MODAL
-      ══════════════════════════════════════════ */}
+      {/* FEEDBACK MODAL */}
       <FeedbackModal
         open={feedback.open}
         onClose={() => setFeedback(s => ({ ...s, open: false }))}
