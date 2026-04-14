@@ -7,6 +7,9 @@ import api from "./api";
 // Device trả về từ backend
 export interface Device {
   deviceId: number;
+  parentId?: number;
+  username?: string;
+  childName?: string;
   deviceUniqueId: string;
   deviceName: string;
   deviceType: string;

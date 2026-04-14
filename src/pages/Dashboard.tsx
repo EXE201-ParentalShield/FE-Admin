@@ -71,7 +71,34 @@ const getAmount = (p: Payment): number => {
   return Number.isFinite(n) ? n : 0;
 };
 
+const getValidTransactionCode = (p: Payment): string | null => {
+  const candidates = [p.providerTxnRef, p.providerTransactionNo, p.orderId]
+    .map((v) => String(v ?? "").trim())
+    .filter(Boolean);
+
+  for (const code of candidates) {
+    if (/^\d{13}$/.test(code)) return code;
+  }
+
+  return null;
+};
+
+const getPaymentDate = (p: Payment): Date | null => {
+  const raw = p.paidAt ?? p.createdAt;
+  if (!raw) return null;
+  const d = new Date(raw);
+  return Number.isNaN(d.getTime()) ? null : d;
+};
+
 const CHART_COLORS = ["#f97316", "#3b82f6", "#10b981", "#94a3b8"];
+
+const getPlanDurationDays = (p: Payment): number => {
+  const key = getPlanKey(p);
+  if (key === "daily") return 1;
+  if (key === "weekly") return 7;
+  if (key === "monthly") return 30;
+  return 0;
+};
 
 // ─── Build monthly revenue data ───────────────────────────────────────────────
 function buildMonthlyRevenueData(payments: Payment[]) {
@@ -80,11 +107,31 @@ function buildMonthlyRevenueData(payments: Payment[]) {
     const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
     const label = `${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
     const matched = payments.filter((p) => {
-      const pd = new Date(p.paidAt ?? p.createdAt ?? "");
+      const pd = getPaymentDate(p);
+      if (!pd) return false;
       return pd.getFullYear() === d.getFullYear() && pd.getMonth() === d.getMonth();
     });
     return {
       month: label,
+      revenue: matched.reduce((sum, p) => sum + getAmount(p), 0),
+      count: matched.length,
+    };
+  });
+}
+
+function buildDailyRevenueData(payments: Payment[], days = 14) {
+  const now = new Date();
+  return Array.from({ length: days }, (_, i) => {
+    const d = new Date(now);
+    d.setDate(now.getDate() - (days - 1 - i));
+    const label = d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
+    const matched = payments.filter((p) => {
+      const pd = getPaymentDate(p);
+      if (!pd) return false;
+      return pd.toDateString() === d.toDateString();
+    });
+    return {
+      label,
       revenue: matched.reduce((sum, p) => sum + getAmount(p), 0),
       count: matched.length,
     };
@@ -130,42 +177,81 @@ const MonthlyRevenueChart = ({
   loading: boolean;
   allSuccessPayments: Payment[];
 }) => {
+  const [periodMode, setPeriodMode] = useState<"month" | "day">("month");
   const monthlyData = buildMonthlyRevenueData(allSuccessPayments);
-  const currentMonthRevenue = monthlyData[monthlyData.length - 1]?.revenue ?? 0;
-  const prevMonthRevenue = monthlyData[monthlyData.length - 2]?.revenue ?? 0;
-  const monthGrowth =
-    prevMonthRevenue > 0
-      ? (((currentMonthRevenue - prevMonthRevenue) / prevMonthRevenue) * 100).toFixed(1)
+  const dailyData = buildDailyRevenueData(allSuccessPayments, 14);
+
+  const chartData = periodMode === "month"
+    ? monthlyData.map((m) => ({ label: m.month, revenue: m.revenue, count: m.count }))
+    : dailyData;
+
+  const currentRevenue = chartData[chartData.length - 1]?.revenue ?? 0;
+  const previousRevenue = chartData[chartData.length - 2]?.revenue ?? 0;
+  const growth =
+    previousRevenue > 0
+      ? (((currentRevenue - previousRevenue) / previousRevenue) * 100).toFixed(1)
       : null;
+
+  const summaryData = periodMode === "month"
+    ? monthlyData.slice(-4).map((m) => ({ label: m.month, revenue: m.revenue, count: m.count }))
+    : dailyData.slice(-4);
 
   return (
     <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
       <div className="flex items-center justify-between mb-2">
         <div>
-          <h2 className="text-xl font-bold text-foreground">So sánh doanh thu theo tháng</h2>
-          <p className="text-sm text-muted-foreground mt-1">12 tháng gần nhất</p>
+          <h2 className="text-xl font-bold text-foreground">So sánh doanh thu</h2>
+          <p className="text-sm text-muted-foreground mt-1">
+            {periodMode === "month" ? "12 tháng gần nhất" : "14 ngày gần nhất"}
+          </p>
         </div>
-        {!loading && monthGrowth !== null && (
-          <div
-            className={cn(
-              "flex items-center gap-1 text-sm font-semibold px-3 py-1.5 rounded-full",
-              Number(monthGrowth) >= 0
-                ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
-                : "bg-red-50 text-red-600 border border-red-200"
-            )}
-          >
-            <TrendingUp className="h-4 w-4" />
-            {Number(monthGrowth) >= 0 ? "+" : ""}{monthGrowth}% so với tháng trước
+        <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 bg-muted p-1 rounded-lg border border-border">
+            <button
+              onClick={() => setPeriodMode("month")}
+              className={cn(
+                "px-3 py-1.5 text-xs font-medium rounded-md transition-all",
+                periodMode === "month"
+                  ? "bg-card text-foreground shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Theo tháng
+            </button>
+            <button
+              onClick={() => setPeriodMode("day")}
+              className={cn(
+                "px-3 py-1.5 text-xs font-medium rounded-md transition-all",
+                periodMode === "day"
+                  ? "bg-card text-foreground shadow-sm border border-border"
+                  : "text-muted-foreground hover:text-foreground"
+              )}
+            >
+              Theo ngày
+            </button>
           </div>
-        )}
+          {!loading && growth !== null && (
+            <div
+              className={cn(
+                "flex items-center gap-1 text-sm font-semibold px-3 py-1.5 rounded-full",
+                Number(growth) >= 0
+                  ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                  : "bg-red-50 text-red-600 border border-red-200"
+              )}
+            >
+              <TrendingUp className="h-4 w-4" />
+              {Number(growth) >= 0 ? "+" : ""}{growth}% so với {periodMode === "month" ? "tháng trước" : "ngày trước"}
+            </div>
+          )}
+        </div>
       </div>
 
-      {/* 4 tháng gần nhất summary */}
+      {/* 4 period gần nhất summary */}
       {!loading && (
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6 mt-4">
-          {monthlyData.slice(-4).map((m) => (
-            <div key={m.month} className="bg-muted/50 rounded-lg p-3 border border-border">
-              <p className="text-xs text-muted-foreground font-medium">{m.month}</p>
+          {summaryData.map((m) => (
+            <div key={m.label} className="bg-muted/50 rounded-lg p-3 border border-border">
+              <p className="text-xs text-muted-foreground font-medium">{m.label}</p>
               <p className="text-base font-bold text-foreground mt-1">
                 {m.revenue > 0 ? fmt(m.revenue) : "—"}
               </p>
@@ -180,12 +266,12 @@ const MonthlyRevenueChart = ({
       ) : (
         <ResponsiveContainer width="100%" height={300}>
           <BarChart
-            data={monthlyData}
+            data={chartData}
             margin={{ top: 5, right: 20, left: 20, bottom: 40 }}
           >
             <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" />
             <XAxis
-              dataKey="month"
+              dataKey="label"
               tick={{ fontSize: 11 }}
               angle={-35}
               textAnchor="end"
@@ -244,7 +330,6 @@ const MonthlyRevenueChart = ({
 const ChartView = ({
   loading,
   planStats,
-  recentPayments,
   allSuccessPayments,
   parentCount,
   childrenCount,
@@ -253,7 +338,6 @@ const ChartView = ({
   loading: boolean;
   planStats: PlanStat[];
   totalRevenue: number;
-  recentPayments: Payment[];
   allSuccessPayments: Payment[];
   parentCount: number;
   childrenCount: number;
@@ -267,17 +351,17 @@ const ChartView = ({
       "Giao dịch": p.count,
     }));
 
+  const managedProfilesCount = Math.max(childrenCount, devicesCount);
   const userPieData = [
     { name: "Phụ huynh", value: parentCount },
-    { name: "Trẻ em", value: childrenCount },
-    { name: "Thiết bị", value: devicesCount },
+    { name: "Trẻ em / Thiết bị", value: managedProfilesCount },
   ];
 
   const last7Days = Array.from({ length: 7 }, (_, i) => {
     const d = new Date();
     d.setDate(d.getDate() - (6 - i));
     const label = d.toLocaleDateString("vi-VN", { day: "2-digit", month: "2-digit" });
-    const count = recentPayments.filter((p) => {
+    const count = allSuccessPayments.filter((p) => {
       const pd = new Date(p.paidAt ?? p.createdAt ?? "");
       return pd.toDateString() === d.toDateString();
     }).length;
@@ -359,7 +443,7 @@ const ChartView = ({
 
         {/* Pie chart: Phân bố user */}
         <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
-          <h2 className="text-xl font-bold text-foreground mb-6">Phân bố người dùng & thiết bị</h2>
+          <h2 className="text-xl font-bold text-foreground mb-6">Phân bố phụ huynh và hồ sơ quản lý</h2>
           <ResponsiveContainer width="100%" height={220}>
             <PieChart>
               <Pie
@@ -406,12 +490,12 @@ const ChartView = ({
 const Dashboard = () => {
   const { toast } = useToast();
 
-  const activeSubscriptions = 680;
   const [viewMode, setViewMode] = useState<"stats" | "chart">("stats");
   const [usersCount, setUsersCount] = useState(0);
   const [parentCount, setParentCount] = useState(0);
   const [childrenCount, setChildrenCount] = useState(0);
   const [devicesCount, setDevicesCount] = useState(0);
+  const [activeSubscriptions, setActiveSubscriptions] = useState(0);
 
   const [loading, setLoading] = useState(true);
   const [totalRevenue, setTotalRevenue] = useState(0);
@@ -431,13 +515,14 @@ const Dashboard = () => {
         const success = list.filter(
           (p) => (p.status ?? "").toLowerCase() === "success"
         );
+        const successWithValidCode = success.filter((p) => !!getValidTransactionCode(p));
 
         const map: Record<string, PlanStat> = {};
         for (const key of Object.keys(PLAN_META)) {
           map[key] = { ...PLAN_META[key], revenue: 0, count: 0 };
         }
 
-        for (const p of success) {
+        for (const p of successWithValidCode) {
           const key = getPlanKey(p);
           const bucket = map[key] ?? map["other"];
           bucket.revenue += getAmount(p);
@@ -448,7 +533,7 @@ const Dashboard = () => {
           .filter((s) => s.count > 0)
           .sort((a, b) => b.revenue - a.revenue);
 
-        const total = success.reduce((sum, p) => sum + getAmount(p), 0);
+        const total = successWithValidCode.reduce((sum, p) => sum + getAmount(p), 0);
         const topByCount =
           Object.values(map)
             .filter((s) => s.count > 0)
@@ -457,14 +542,32 @@ const Dashboard = () => {
         setTotalRevenue(total);
         setPlanStats(sorted);
         setTopPlan(topByCount);
-        setTotalSuccessCount(success.length);
-        setAllSuccessPayments(success);
+        setTotalSuccessCount(successWithValidCode.length);
+        setAllSuccessPayments(successWithValidCode);
+
+        // Active subscriptions = users having at least one unexpired successful transaction.
+        const now = Date.now();
+        const activeByUser = new Map<number, number>();
+        for (const p of successWithValidCode) {
+          if (typeof p.userId !== "number") continue;
+          const paidDate = getPaymentDate(p);
+          if (!paidDate) continue;
+          const durationDays = getPlanDurationDays(p);
+          if (durationDays <= 0) continue;
+
+          const expiry = paidDate.getTime() + durationDays * 24 * 60 * 60 * 1000;
+          if (expiry <= now) continue;
+
+          const prev = activeByUser.get(p.userId) ?? 0;
+          if (expiry > prev) activeByUser.set(p.userId, expiry);
+        }
+        setActiveSubscriptions(activeByUser.size);
+
         // Map user IDs to user names
-        const recent = [...success]
+        const recent = [...successWithValidCode]
           .sort(
             (a, b) =>
-              new Date(b.paidAt ?? b.createdAt ?? 0).getTime() -
-              new Date(a.paidAt ?? a.createdAt ?? 0).getTime()
+              (getPaymentDate(b)?.getTime() ?? 0) - (getPaymentDate(a)?.getTime() ?? 0)
           )
           .slice(0, 10);
         setRecentPayments(recent);
@@ -493,14 +596,14 @@ const Dashboard = () => {
         }
 
         try {
-          const [parents, children, devices] = await Promise.all([
+          const [parents, devices] = await Promise.all([
             userService.getUsers({ role: "Parent" }),
-            userService.getUsers({ role: "Child" }),
             deviceService.getDevices(),
           ]);
+          const children = devices.length;
           setParentCount(parents.length);
-          setChildrenCount(children.length);
-          setUsersCount(parents.length + children.length);
+          setChildrenCount(children);
+          setUsersCount(parents.length + children);
           setDevicesCount(devices.length);
         } catch {
           toast({
@@ -575,7 +678,7 @@ const Dashboard = () => {
                 change="+15%"
                 color="bg-secondary"
               />
-              <StatCard icon={Award}      title="Subscription hoạt động"    value={activeSubscriptions.toLocaleString()} change="+6%" color="bg-orange-500" />
+              <StatCard icon={Award}      title="Subscription hoạt động"    value={activeSubscriptions.toLocaleString()} color="bg-orange-500" />
             </div>
 
             {/* Top Plan */}
@@ -667,24 +770,18 @@ const Dashboard = () => {
             {/* User Distribution */}
             <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
               <h2 className="text-xl font-bold text-foreground mb-6">Phân bố người dùng</h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div className="text-center p-4 bg-gradient-to-br from-primary/20 to-primary/10 rounded-lg border border-primary/20">
                   <Users className="h-8 w-8 text-primary mx-auto mb-2" />
                   <p className="text-sm text-primary font-medium">Phụ huynh</p>
                   <p className="text-3xl font-bold text-foreground mt-1">{parentCount}</p>
                   <p className="text-xs text-muted-foreground mt-1">100% tổng users</p>
                 </div>
-                <div className="text-center p-4 bg-gradient-to-br from-pink-50 to-pink-100 rounded-lg border border-pink-200">
-                  <Users className="h-8 w-8 text-pink-600 mx-auto mb-2" />
-                  <p className="text-sm text-pink-700 font-medium">Trẻ em được quản lý</p>
-                  <p className="text-3xl font-bold text-pink-900 mt-1">{childrenCount}</p>
-                  <p className="text-xs text-pink-600 mt-1">Trung bình 1.8 trẻ/phụ huynh</p>
-                </div>
-                <div className="text-center p-4 bg-gradient-to-br from-purple-50 to-purple-100 rounded-lg border border-purple-200">
+                <div className="text-center p-4 bg-gradient-to-br from-pink-50 via-purple-50 to-purple-100 rounded-lg border border-purple-200">
                   <Smartphone className="h-8 w-8 text-purple-600 mx-auto mb-2" />
-                  <p className="text-sm text-purple-700 font-medium">Thiết bị</p>
-                  <p className="text-3xl font-bold text-purple-900 mt-1">{devicesCount}</p>
-                  <p className="text-xs text-purple-600 mt-1">Trung bình 3.4 thiết bị/gia đình</p>
+                  <p className="text-sm text-purple-700 font-medium">Trẻ em được quản lý / Thiết bị</p>
+                  <p className="text-3xl font-bold text-purple-900 mt-1">{childrenCount}</p>
+                  <p className="text-xs text-purple-600 mt-1">Tổng hồ sơ trẻ em đã liên kết thiết bị</p>
                 </div>
               </div>
             </div>
@@ -709,13 +806,14 @@ const Dashboard = () => {
                       {recentPayments.map((p) => {
                         const key = getPlanKey(p);
                         const meta = PLAN_META[key] ?? PLAN_META["other"];
+                        const transactionCode = getValidTransactionCode(p) ?? "-";
                         return (
                           <tr
                             key={p.paymentId}
                             className="border-b border-border/50 hover:bg-muted/40 transition-colors"
                           >
                             <td className="py-2 pr-4 font-mono text-xs text-muted-foreground">
-                              #{p.paymentId}
+                              {transactionCode}
                             </td>
                             <td className="py-2 pr-4">
                               {p.userId && userMap[p.userId] ? userMap[p.userId] : `User #${p.userId ?? "-"}`}
@@ -737,7 +835,7 @@ const Dashboard = () => {
                               {fmt(getAmount(p))}
                             </td>
                             <td className="py-2 text-xs text-muted-foreground">
-                              {new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}
+                              {getPaymentDate(p)?.toLocaleString("vi-VN") ?? ""}
                             </td>
                           </tr>
                         );
@@ -753,7 +851,6 @@ const Dashboard = () => {
             loading={loading}
             planStats={planStats}
             totalRevenue={totalRevenue}
-            recentPayments={recentPayments}
             allSuccessPayments={allSuccessPayments}
             parentCount={parentCount}
             childrenCount={childrenCount}

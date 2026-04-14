@@ -1,7 +1,7 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import {
   Search, Filter, Smartphone, Tablet, Laptop, Trash2, Eye,
-  Loader2, Battery, HardDrive, X, Lock, Unlock, CheckCircle2,
+  Loader2, X, Lock, Unlock, CheckCircle2,
   AlertCircle, RotateCcw, Plus, Pencil, ShieldCheck,
 } from "lucide-react";
 import { useState, useEffect } from "react";

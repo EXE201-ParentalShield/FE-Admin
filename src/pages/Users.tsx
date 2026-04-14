@@ -1,15 +1,36 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import {
-  Search, Filter, MoreVertical, Building2, Users as UsersIcon, Baby,
+  Search, Filter, MoreVertical, Users as UsersIcon, Baby,
   Loader2, X, CheckCircle2, AlertCircle, Eye, EyeOff, UserPlus,
   Trash2, Pencil, RotateCcw, ShieldCheck,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import { cn } from "@/lib/utils";
 import { userService, UserRole, UserRoleMap, type User } from "@/services/userService";
+import { deviceService, type Device } from "@/services/deviceService";
 import { useToast } from "@/hooks/use-toast";
 
-type TabType = "organizations" | "parents" | "children";
+type TabType = "parents" | "children";
+
+type ChildDeviceRow = Device & {
+  parentDisplayName: string;
+  resolvedParentId: number | null;
+  resolvedChildUsername: string;
+  resolvedChildName: string;
+};
+
+const parseDeviceIdentity = (deviceUniqueId?: string) => {
+  const raw = String(deviceUniqueId ?? "").trim();
+  if (!raw) return { parentId: null as number | null, username: "" };
+
+  // Expected pattern from many records: <parentId>_<username>_<timestamp>
+  const parts = raw.split("_").filter(Boolean);
+  if (parts.length >= 2 && /^\d+$/.test(parts[0])) {
+    return { parentId: Number(parts[0]), username: parts[1] ?? "" };
+  }
+
+  return { parentId: null as number | null, username: "" };
+};
 
 const getRoleLabel = (role: string): string =>
   UserRoleMap[role as keyof typeof UserRoleMap] ?? "Unknown";
@@ -235,8 +256,9 @@ const PasswordStrength = ({ password }: { password: string }) => {
 // ─── Main Component ────────────────────────────────────────────────────────
 const Users = () => {
   const [searchTerm, setSearchTerm] = useState("");
-  const [activeTab, setActiveTab] = useState<TabType>("organizations");
+  const [activeTab, setActiveTab] = useState<TabType>("parents");
   const [users, setUsers] = useState<User[]>([]);
+  const [childDevices, setChildDevices] = useState<ChildDeviceRow[]>([]);
   const [parentCount, setParentCount] = useState(0);
   const [childrenCount, setChildrenCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
@@ -272,7 +294,6 @@ const Users = () => {
   const [createErrors, setCreateErrors] = useState<Record<string, string>>({});
 
   const { toast } = useToast();
-  const organizations: any[] = [];
   const roleMap: Record<string, number> = { "Admin": 1, "Parent": 2, "Child": 3 };
 
   // ── Validation ──
@@ -311,7 +332,7 @@ const Users = () => {
   useEffect(() => {
     const fetchCounts = async () => {
       try { const d = await userService.getUsers({ role: "Parent" }); setParentCount(d.length); } catch {}
-      try { const d = await userService.getUsers({ role: "Child" }); setChildrenCount(d.length); } catch {}
+      try { const d = await deviceService.getDevices(); setChildrenCount(d.length); } catch {}
     };
     fetchCounts();
   }, []);
@@ -321,17 +342,46 @@ const Users = () => {
       try {
         setIsLoading(true);
         const data = await userService.getUsers({ role: "Parent" });
-        setUsers(data); setParentCount(data.length);
+        setUsers(data);
+        setParentCount(data.length);
+        setChildDevices([]);
       } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách phụ huynh.", variant: "destructive" }); }
       finally { setIsLoading(false); }
     } else if (tab === "children") {
       try {
         setIsLoading(true);
-        const data = await userService.getUsers({ role: "Child" });
-        setUsers(data); setChildrenCount(data.length);
+        const [devices, parents] = await Promise.all([
+          deviceService.getDevices(),
+          userService.getUsers({ role: "Parent" }),
+        ]);
+
+        const parentMap = new Map<number, string>();
+        for (const p of parents) {
+          parentMap.set(p.userId, (p.fullName || p.username || `Parent #${p.userId}`).trim());
+        }
+
+        const rows: ChildDeviceRow[] = devices.map((d) => {
+          const parsed = parseDeviceIdentity(d.deviceUniqueId);
+          const parentId = Number(d.parentId ?? parsed.parentId ?? 0);
+          const resolvedParentId = parentId > 0 ? parentId : null;
+          const resolvedChildUsername = String(d.username ?? parsed.username ?? "").trim();
+          const resolvedChildName = String(d.childName ?? resolvedChildUsername ?? "").trim();
+          const parentDisplayName = parentMap.get(parentId) ?? (parentId > 0 ? `Parent #${parentId}` : "Không xác định");
+          return {
+            ...d,
+            parentDisplayName,
+            resolvedParentId,
+            resolvedChildUsername,
+            resolvedChildName,
+          };
+        });
+
+        setChildDevices(rows);
+        setChildrenCount(rows.length);
+        setUsers([]);
       } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách trẻ em.", variant: "destructive" }); }
       finally { setIsLoading(false); }
-    } else { setUsers([]); }
+    }
   };
 
   useEffect(() => { fetchUsers(activeTab); }, [activeTab]);
@@ -425,20 +475,34 @@ const Users = () => {
     u.username.toLowerCase().includes(searchTerm.toLowerCase())
   );
 
+  const filteredChildren = childDevices.filter((d) => {
+    const q = searchTerm.toLowerCase();
+    if (!q) return true;
+
+    const childName = String(d.resolvedChildName ?? "").toLowerCase();
+    const childUsername = String(d.resolvedChildUsername ?? "").toLowerCase();
+    const parentName = d.parentDisplayName.toLowerCase();
+    const deviceName = String(d.deviceName ?? "").toLowerCase();
+
+    return childName.includes(q) || childUsername.includes(q) || parentName.includes(q) || deviceName.includes(q);
+  });
+
+  const currentTotal = activeTab === "children" ? filteredChildren.length : filteredUsers.length;
+
   const [page, setPage] = useState(1);
   const pageSize = 5;
-  const totalPages = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+  const totalPages = Math.max(1, Math.ceil(currentTotal / pageSize));
   const pageStartIndex = (page - 1) * pageSize;
   const paginatedUsers = filteredUsers.slice(pageStartIndex, pageStartIndex + pageSize);
+  const paginatedChildren = filteredChildren.slice(pageStartIndex, pageStartIndex + pageSize);
 
   useEffect(() => { setPage(1); }, [activeTab, searchTerm]);
   useEffect(() => {
-    const tp = Math.max(1, Math.ceil(filteredUsers.length / pageSize));
+    const tp = Math.max(1, Math.ceil(currentTotal / pageSize));
     if (page > tp) setPage(tp);
-  }, [filteredUsers.length]);
+  }, [currentTotal, page]);
 
   const tabs = [
-    { id: "organizations" as TabType, label: "Tổ chức",   icon: Building2, count: organizations.length },
     { id: "parents"       as TabType, label: "Phụ huynh", icon: UsersIcon, count: parentCount },
     { id: "children"      as TabType, label: "Trẻ em",    icon: Baby,      count: childrenCount },
   ];
@@ -477,7 +541,7 @@ const Users = () => {
                 </div>
                 <div>
                   <p className="font-medium text-foreground leading-tight">{user.fullName}</p>
-                  <p className="text-xs text-muted-foreground">@{user.username}</p>
+                  <p className="text-xs text-muted-foreground">{user.username}</p>
                 </div>
               </div>
             </td>
@@ -509,6 +573,44 @@ const Users = () => {
     </table>
   );
 
+  const ChildTable = () => (
+    <table className="w-full">
+      <thead className="bg-muted/60 border-b border-border">
+        <tr>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Device ID</th>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trẻ em</th>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Thiết bị</th>
+          <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Phụ huynh</th>
+          <th className="text-center p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Trạng thái</th>
+        </tr>
+      </thead>
+      <tbody className="divide-y divide-border">
+        {paginatedChildren.map((d) => {
+          const childName = d.resolvedChildName || "N/A";
+          const parentLabel = d.parentDisplayName !== "Không xác định"
+            ? d.parentDisplayName
+            : (d.resolvedParentId ? `Parent #${d.resolvedParentId}` : "Không xác định");
+          return (
+            <tr key={d.deviceId} className="hover:bg-muted/40 transition-colors">
+              <td className="p-4 text-sm font-medium text-foreground">{d.deviceId}</td>
+              <td className="p-4 text-sm text-foreground">{childName}</td>
+              <td className="p-4 text-sm text-muted-foreground">{d.deviceName}</td>
+              <td className="p-4 text-sm font-medium text-foreground">{parentLabel}</td>
+              <td className="p-4 text-center">
+                <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
+                  d.isLocked ? "bg-orange-50 text-orange-600 border border-orange-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"
+                )}>
+                  <span className={cn("h-1.5 w-1.5 rounded-full", d.isLocked ? "bg-orange-500" : "bg-emerald-500")} />
+                  {d.isLocked ? "Đã khóa" : "Hoạt động"}
+                </span>
+              </td>
+            </tr>
+          );
+        })}
+      </tbody>
+    </table>
+  );
+
   const EmptyState = ({ icon: Icon, title }: { icon: React.ElementType; title: string }) => (
     <div className="flex flex-col items-center justify-center py-20 px-4 gap-3">
       <div className="h-16 w-16 rounded-2xl bg-muted/60 flex items-center justify-center">
@@ -533,7 +635,7 @@ const Users = () => {
         <div className="flex items-center justify-between">
           <div>
             <h1 className="text-3xl font-bold text-foreground">Quản lý User</h1>
-            <p className="text-muted-foreground mt-1 text-sm">Quản lý tổ chức, phụ huynh và trẻ em</p>
+            <p className="text-muted-foreground mt-1 text-sm">Quản lý phụ huynh và trẻ em</p>
           </div>
           <button onClick={() => setIsCreateModalOpen(true)}
             className="px-4 py-2.5 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-all shadow-sm flex items-center gap-2 text-sm font-medium"
@@ -586,17 +688,16 @@ const Users = () => {
 
         {/* Tables */}
         <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
-          {activeTab === "organizations" && <EmptyState icon={Building2} title="Chưa có tổ chức nào đăng ký" />}
           {activeTab === "parents" && (isLoading ? <LoadingState /> : filteredUsers.length === 0 ? <EmptyState icon={UsersIcon} title="Không có phụ huynh nào" /> : <UserTable showRole />)}
-          {activeTab === "children" && (isLoading ? <LoadingState /> : filteredUsers.length === 0 ? <EmptyState icon={Baby} title="Không có trẻ em nào" /> : <UserTable />)}
+          {activeTab === "children" && (isLoading ? <LoadingState /> : filteredChildren.length === 0 ? <EmptyState icon={Baby} title="Không có trẻ em nào" /> : <ChildTable />)}
         </div>
 
         {/* Pagination */}
         <div className="flex items-center justify-between">
           <p className="text-xs text-muted-foreground">
-            Hiển thị {paginatedUsers.length} / {filteredUsers.length} kết quả
+            Hiển thị {activeTab === "children" ? paginatedChildren.length : paginatedUsers.length} / {currentTotal} kết quả
           </p>
-          <div className="flex gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               onClick={() => setPage(p => Math.max(1, p - 1))}
               disabled={page === 1}
@@ -604,19 +705,11 @@ const Users = () => {
                 page === 1 ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
               )}
             >
-              Trước
+              &lt;
             </button>
-            {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
-              <button
-                key={n}
-                onClick={() => setPage(n)}
-                className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
-                  page === n ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
-                )}
-              >
-                {n}
-              </button>
-            ))}
+            <span className="text-sm font-medium text-foreground min-w-[72px] text-center">
+              {page} / {totalPages}
+            </span>
             <button
               onClick={() => setPage(p => Math.min(totalPages, p + 1))}
               disabled={page === totalPages}
@@ -624,7 +717,7 @@ const Users = () => {
                 page === totalPages ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
               )}
             >
-              Sau
+              &gt;
             </button>
           </div>
         </div>

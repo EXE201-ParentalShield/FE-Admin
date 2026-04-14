@@ -1,10 +1,11 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
 import { TrendingUp, DollarSign, ChevronDown, Check } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useEffect, useState, useRef } from "react";
+import { useEffect, useState, useRef, useCallback } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { paymentService, type Payment } from "@/services/paymentService";
 import { userService } from "@/services/userService";
+import * as XLSX from "xlsx";
 
 type PlanStat = {
   key: string;
@@ -101,7 +102,7 @@ const Revenue = () => {
   const [loading, setLoading] = useState(true);
   const [totalRevenue, setTotalRevenue] = useState(0);
   const [recentPayments, setRecentPayments] = useState<Payment[]>([]);
-  const [userMap, setUserMap] = useState<Record<number, string>>({});
+  const [userMap, setUserMap] = useState<Record<number, { name: string; email: string }>>({});
   const [planStats, setPlanStats] = useState<PlanStat[]>([]);
   const [planFilter, setPlanFilter] = useState("all");
   const [monthFilter, setMonthFilter] = useState("all");
@@ -124,57 +125,147 @@ const Revenue = () => {
     return "other";
   };
 
-  useEffect(() => {
-    const fetchAll = async () => {
-      setLoading(true);
-      try {
-        const list = await paymentService.getPayments();
-        const success = list.filter((p) => (p.status ?? "").toLowerCase() === "success");
-        const total = success.reduce((sum, p) => sum + getAmount(p), 0);
-        setTotalRevenue(total);
+  const getValidTransactionCode = (p: Payment): string | null => {
+    const candidates = [p.providerTxnRef, p.providerTransactionNo, p.orderId]
+      .map((v) => String(v ?? "").trim())
+      .filter(Boolean);
 
-        const map: Record<string, PlanStat> = {
-          daily:   { key: "daily",   ...PLAN_META.daily,   revenue: 0, count: 0 },
-          weekly:  { key: "weekly",  ...PLAN_META.weekly,  revenue: 0, count: 0 },
-          monthly: { key: "monthly", ...PLAN_META.monthly, revenue: 0, count: 0 },
-          other:   { key: "other",   ...PLAN_META.other,   revenue: 0, count: 0 },
+    for (const code of candidates) {
+      if (/^\d{13}$/.test(code)) return code;
+    }
+
+    return null;
+  };
+
+  const formatDateTime = (value?: string): string => {
+    if (!value) return "";
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleString("vi-VN");
+  };
+
+  const handleExportExcel = () => {
+    try {
+      const rows = filteredPayments.map((p) => {
+        const buyer = typeof p.userId === "number" ? userMap[p.userId] : undefined;
+        const transactionCode = getValidTransactionCode(p) ?? "";
+        const amount = getAmount(p);
+        const details = [
+          p.orderId ? `OrderId: ${p.orderId}` : null,
+          p.description ? `Mo ta: ${p.description}` : null,
+          Number.isFinite(amount) ? `So tien: ${amount}` : null,
+        ].filter(Boolean).join(" | ");
+
+        return {
+          "Kênh thanh toán": p.provider ?? "",
+          "Ngày tạo": formatDateTime(p.createdAt),
+          "Ngày thanh toán": formatDateTime(p.paidAt ?? p.createdAt),
+          "Mô tả đơn hàng": p.description ?? "",
+          "Số tài khoản": "",
+          "Tên tài khoản": buyer?.name ?? "",
+          "Email người mua": buyer?.email ?? "",
+          "Tên người mua": buyer?.name ?? "",
+          "Mã đơn hàng": transactionCode,
+          "Trạng thái đơn hàng": p.status ?? "",
+          "Chi tiết đơn hàng": details,
         };
-        for (const p of success) {
-          const k = getPlanKey(p);
-          const bucket = map[k] ?? map.other;
-          bucket.revenue += getAmount(p);
-          bucket.count += 1;
-        }
-        setPlanStats(Object.values(map));
+      });
 
-        const recent = [...success]
-          .sort((a, b) => new Date(b.paidAt ?? b.createdAt ?? 0).getTime() - new Date(a.paidAt ?? a.createdAt ?? 0).getTime())
-          .slice(0, 20);
-        setRecentPayments(recent);
+      const ws = XLSX.utils.json_to_sheet(rows);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, "Revenue");
+      const stamp = new Date().toISOString().slice(0, 10);
+      XLSX.writeFile(wb, `revenue-history-${stamp}.xlsx`);
+      toast({ title: "Export thành công", description: `Đã xuất ${rows.length} giao dịch.` });
+    } catch {
+      toast({ title: "Export thất bại", description: "Không thể tạo file Excel.", variant: "destructive" });
+    }
+  };
 
-        const ids = Array.from(new Set(recent.map((p) => p.userId).filter((id): id is number => typeof id === "number")));
-        if (ids.length > 0) {
-          try {
-            const users = await Promise.all(ids.map((id) => userService.getUserById(id)));
-            const m: Record<number, string> = {};
-            for (const u of users) {
-              m[u.userId] = (u.fullName || u.username || `User #${u.userId}`).trim();
-            }
-            setUserMap(m);
-          } catch {
-            setUserMap({});
+  const fetchAll = useCallback(async (opts?: { showLoading?: boolean; showErrorToast?: boolean }) => {
+    const showLoading = opts?.showLoading ?? true;
+    const showErrorToast = opts?.showErrorToast ?? true;
+
+    if (showLoading) setLoading(true);
+    try {
+      const list = await paymentService.getPayments();
+      const success = list.filter((p) => (p.status ?? "").toLowerCase() === "success");
+      const successWithValidCode = success.filter((p) => !!getValidTransactionCode(p));
+      const total = successWithValidCode.reduce((sum, p) => sum + getAmount(p), 0);
+      setTotalRevenue(total);
+
+      const map: Record<string, PlanStat> = {
+        daily:   { key: "daily",   ...PLAN_META.daily,   revenue: 0, count: 0 },
+        weekly:  { key: "weekly",  ...PLAN_META.weekly,  revenue: 0, count: 0 },
+        monthly: { key: "monthly", ...PLAN_META.monthly, revenue: 0, count: 0 },
+        other:   { key: "other",   ...PLAN_META.other,   revenue: 0, count: 0 },
+      };
+      for (const p of successWithValidCode) {
+        const k = getPlanKey(p);
+        const bucket = map[k] ?? map.other;
+        bucket.revenue += getAmount(p);
+        bucket.count += 1;
+      }
+      setPlanStats(Object.values(map));
+
+      const recent = [...successWithValidCode]
+        .sort((a, b) => new Date(b.paidAt ?? b.createdAt ?? 0).getTime() - new Date(a.paidAt ?? a.createdAt ?? 0).getTime())
+        ;
+      setRecentPayments(recent);
+
+      const ids = Array.from(new Set(recent.map((p) => p.userId).filter((id): id is number => typeof id === "number")));
+      if (ids.length > 0) {
+      try {
+          const users = await Promise.all(ids.map((id) => userService.getUserById(id)));
+          const m: Record<number, { name: string; email: string }> = {};
+          for (const u of users) {
+            m[u.userId] = {
+              name: (u.fullName || u.username || `User #${u.userId}`).trim(),
+              email: (u.email ?? "").trim(),
+            };
           }
-        } else {
+          setUserMap(m);
+        } catch {
           setUserMap({});
         }
-      } catch {
+      } else {
+        setUserMap({});
+      }
+    } catch {
+      if (showErrorToast) {
         toast({ title: "Lỗi tải doanh thu", description: "Không thể tải dữ liệu thanh toán.", variant: "destructive" });
-      } finally {
+      }
+    } finally {
+      if (showLoading) {
         setLoading(false);
       }
-    };
-    fetchAll();
+    }
   }, [toast]);
+
+  useEffect(() => {
+    fetchAll({ showLoading: true, showErrorToast: true });
+
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        fetchAll({ showLoading: false, showErrorToast: false });
+      }
+    }, 15000);
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === "visible") {
+        fetchAll({ showLoading: false, showErrorToast: false });
+      }
+    };
+
+    document.addEventListener("visibilitychange", onVisibilityOrFocus);
+    window.addEventListener("focus", onVisibilityOrFocus);
+
+    return () => {
+      window.clearInterval(intervalId);
+      document.removeEventListener("visibilitychange", onVisibilityOrFocus);
+      window.removeEventListener("focus", onVisibilityOrFocus);
+    };
+  }, [fetchAll]);
 
   const monthOptions = [
     { val: "all", label: "Tất cả tháng", dot: null },
@@ -262,13 +353,25 @@ const Revenue = () => {
         </div>
 
         {/* Transaction history */}
-        <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+        <div className="w-full bg-card p-6 rounded-xl shadow-sm border border-border">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
             <h2 className="text-xl font-bold text-foreground">Lịch sử doanh thu</h2>
 
             <div className="flex items-center gap-3">
               <Dropdown value={planFilter} onChange={setPlanFilter} options={PLAN_FILTERS} />
               <Dropdown value={monthFilter} onChange={setMonthFilter} options={monthOptions} />
+              <button
+                onClick={handleExportExcel}
+                disabled={loading || filteredPayments.length === 0}
+                className={cn(
+                  "px-3 py-2 rounded-lg border text-sm transition",
+                  loading || filteredPayments.length === 0
+                    ? "border-input text-muted-foreground opacity-60"
+                    : "border-input text-foreground hover:bg-muted"
+                )}
+              >
+                Export Excel
+              </button>
             </div>
           </div>
 
@@ -279,36 +382,53 @@ const Revenue = () => {
               ))}
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
+            <div className="w-full overflow-x-auto">
+              <table className="w-full table-fixed border-collapse text-sm">
+                <colgroup>
+                  <col style={{ width: "17%" }} />
+                  <col style={{ width: "22%" }} />
+                  <col style={{ width: "15%" }} />
+                  <col style={{ width: "12%" }} />
+                  <col style={{ width: "12%" }} />
+                  <col style={{ width: "22%" }} />
+                </colgroup>
                 <thead>
                   <tr className="border-b border-border text-left text-muted-foreground">
-                    <th className="pb-2 pr-4 font-medium">Mã GD</th>
-                    <th className="pb-2 pr-4 font-medium">User</th>
-                    <th className="pb-2 pr-4 font-medium">Gói</th>
-                    <th className="pb-2 pr-4 font-medium">Provider</th>
-                    <th className="pb-2 pr-4 font-medium text-right">Số tiền</th>
-                    <th className="pb-2 font-medium">Thời gian</th>
+                    <th className="py-2 pl-0 pr-2 font-medium">Mã GD</th>
+                    <th className="py-2 px-2 font-medium">User</th>
+                    <th className="py-2 px-2 font-medium">Gói</th>
+                    <th className="py-2 px-2 font-medium">Provider</th>
+                    <th className="py-2 px-2 font-medium text-right">Số tiền</th>
+                    <th className="py-2 pl-2 pr-0 font-medium text-right">Thời gian</th>
                   </tr>
                 </thead>
                 <tbody>
                   {paginatedPayments.map((p) => {
                       const rawKey = getPlanKey(p);
                       const meta = PLAN_META[rawKey] ?? PLAN_META.other;
-                      const userName = p.userId && userMap[p.userId] ? userMap[p.userId] : `User #${p.userId ?? "-"}`;
+                      const userName = p.userId && userMap[p.userId] ? userMap[p.userId].name : `User #${p.userId ?? "-"}`;
+                      const transactionCode = getValidTransactionCode(p) ?? "-";
                       return (
                         <tr key={p.paymentId} className="border-b border-border/50 hover:bg-muted/40 transition-colors">
-                          <td className="py-2 pr-4 font-mono text-xs text-muted-foreground">#{p.paymentId}</td>
-                          <td className="py-2 pr-4">{userName}</td>
-                          <td className="py-2 pr-4">
+                          <td className="py-2 pl-0 pr-2 font-mono text-xs text-muted-foreground">
+                            <span className="block truncate" title={transactionCode}>{transactionCode}</span>
+                          </td>
+                          <td className="py-2 px-2">
+                            <span className="block truncate" title={userName}>{userName}</span>
+                          </td>
+                          <td className="py-2 px-2">
                             <span className={cn("px-2 py-0.5 rounded-full text-xs font-medium border", meta.bgColor, meta.color, meta.borderColor)}>
                               {meta.emoji} {meta.label}
                             </span>
                           </td>
-                          <td className="py-2 pr-4">{p.provider}</td>
-                          <td className="py-2 pr-4 text-right font-semibold">{fmt(getAmount(p))}</td>
-                          <td className="py-2 text-xs text-muted-foreground">
-                            {new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}
+                          <td className="py-2 px-2">
+                            <span className="block truncate" title={p.provider ?? ""}>{p.provider}</span>
+                          </td>
+                          <td className="py-2 px-2 text-right font-semibold">{fmt(getAmount(p))}</td>
+                          <td className="py-2 pl-2 pr-0 text-xs text-muted-foreground text-right whitespace-nowrap">
+                            <span className="block text-right" title={new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}>
+                              {new Date(p.paidAt ?? p.createdAt ?? "").toLocaleString("vi-VN")}
+                            </span>
                           </td>
                         </tr>
                       );
@@ -322,7 +442,7 @@ const Revenue = () => {
               <p className="text-xs text-muted-foreground">
                 Hiển thị {paginatedPayments.length} / {filteredPayments.length} giao dịch
               </p>
-              <div className="flex gap-1.5">
+              <div className="flex items-center gap-2">
                 <button
                   onClick={() => setPage(p => Math.max(1, p - 1))}
                   disabled={page === 1}
@@ -330,19 +450,11 @@ const Revenue = () => {
                     page === 1 ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
                   )}
                 >
-                  Trước
+                  &lt;
                 </button>
-                {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => setPage(n)}
-                    className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
-                      page === n ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
-                    )}
-                  >
-                    {n}
-                  </button>
-                ))}
+                <span className="text-sm font-medium text-foreground min-w-[72px] text-center">
+                  {page} / {totalPages}
+                </span>
                 <button
                   onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                   disabled={page === totalPages}
@@ -350,7 +462,7 @@ const Revenue = () => {
                     page === totalPages ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
                   )}
                 >
-                  Sau
+                  &gt;
                 </button>
               </div>
             </div>
