@@ -44,13 +44,6 @@ const getRoleStyle = (role: string): string => {
   }
 };
 
-const formatDate = (dateStr?: string) => {
-  if (!dateStr) return "N/A";
-  const date = new Date(dateStr);
-  if (isNaN(date.getTime())) return "N/A";
-  return date.toLocaleDateString("vi-VN");
-};
-
 // ─── Animated Modal Wrapper ────────────────────────────────────────────────
 const Modal = ({
   open, onClose, children, maxWidth = "max-w-2xl",
@@ -262,6 +255,10 @@ const Users = () => {
   const [parentCount, setParentCount] = useState(0);
   const [childrenCount, setChildrenCount] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
+  const [loadedTabs, setLoadedTabs] = useState<{ parents: boolean; children: boolean }>({
+    parents: false,
+    children: false,
+  });
   const [selectedUser, setSelectedUser] = useState<User | null>(null);
 
   const [isUserModalOpen, setIsUserModalOpen] = useState(false);
@@ -337,14 +334,17 @@ const Users = () => {
     fetchCounts();
   }, []);
 
-  const fetchUsers = async (tab: TabType = activeTab) => {
+  const fetchUsers = async (tab: TabType = activeTab, force = false) => {
+    if (tab === "parents" && loadedTabs.parents && !force) return;
+    if (tab === "children" && loadedTabs.children && !force) return;
+
     if (tab === "parents") {
       try {
         setIsLoading(true);
         const data = await userService.getUsers({ role: "Parent" });
         setUsers(data);
         setParentCount(data.length);
-        setChildDevices([]);
+        setLoadedTabs(prev => ({ ...prev, parents: true }));
       } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách phụ huynh.", variant: "destructive" }); }
       finally { setIsLoading(false); }
     } else if (tab === "children") {
@@ -378,7 +378,7 @@ const Users = () => {
 
         setChildDevices(rows);
         setChildrenCount(rows.length);
-        setUsers([]);
+        setLoadedTabs(prev => ({ ...prev, children: true }));
       } catch { toast({ title: "Lỗi tải dữ liệu", description: "Không thể tải danh sách trẻ em.", variant: "destructive" }); }
       finally { setIsLoading(false); }
     }
@@ -387,7 +387,24 @@ const Users = () => {
   useEffect(() => { fetchUsers(activeTab); }, [activeTab]);
 
   // ── Modal handlers ──
-  const openUserModal = (user: User) => { setSelectedUser(user); setIsUserModalOpen(true); };
+  const openUserModal = async (user: User) => {
+    setSelectedUser(user);
+    setIsUserModalOpen(true);
+
+    try {
+      const detail = await userService.getUserById(user.userId);
+      setSelectedUser((prev) => {
+        if (!prev || prev.userId !== user.userId) return prev;
+        return {
+          ...prev,
+          ...detail,
+          createdAt: detail.createdAt ?? prev.createdAt,
+        };
+      });
+    } catch {
+      // Keep modal data from list API if detail request fails.
+    }
+  };
   const closeAll = () => {
     setIsUserModalOpen(false); setIsEditModalOpen(false);
     setIsDeleteModalOpen(false); setIsCreateModalOpen(false);
@@ -416,7 +433,7 @@ const Users = () => {
         fullName: editForm.fullName, phoneNumber: editForm.phoneNumber || undefined,
         role: roleMap[editForm.role] ?? 2,
       });
-      closeAll(); fetchUsers();
+      closeAll(); fetchUsers(activeTab, true);
       showSuccess("Cập nhật thành công!", `Thông tin của ${editForm.fullName} đã được lưu.`, "success");
     } catch {
       toast({ title: "Lỗi cập nhật", description: "Không thể cập nhật user. Vui lòng thử lại.", variant: "destructive" });
@@ -434,7 +451,7 @@ const Users = () => {
         fullName: createForm.fullName, phoneNumber: createForm.phoneNumber || undefined,
         role: roleMap[createForm.role] ?? 2, password: createForm.password,
       });
-      closeAll(); fetchUsers();
+      closeAll(); fetchUsers(activeTab, true);
       setCreateForm({ username: "", email: "", fullName: "", phoneNumber: "", role: UserRole.Parent, password: "", confirmPassword: "" });
       showSuccess("Tạo người dùng thành công!", `${name} đã được thêm vào hệ thống.`, "success");
     } catch (error: any) {
@@ -449,7 +466,7 @@ const Users = () => {
     const name = selectedUser.username;
     try {
       await userService.deleteUser(selectedUser.userId);
-      closeAll(); fetchUsers();
+      closeAll(); fetchUsers(activeTab, true);
       showSuccess("Đã xóa người dùng!", `Tài khoản ${name} đã bị vô hiệu hóa.`, "delete");
     } catch {
       toast({ title: "Lỗi xóa người dùng", description: "Không thể xóa người dùng. Vui lòng thử lại.", variant: "destructive" });
@@ -462,7 +479,7 @@ const Users = () => {
     const name = selectedUser.username;
     try {
       await userService.restoreUser(selectedUser.userId);
-      closeAll(); fetchUsers();
+      closeAll(); fetchUsers(activeTab, true);
       showSuccess("Khôi phục thành công!", `Tài khoản ${name} đã được kích hoạt lại.`, "restore");
     } catch {
       toast({ title: "Lỗi khôi phục", description: "Không thể khôi phục user. Vui lòng thử lại.", variant: "destructive" });
@@ -520,7 +537,16 @@ const Users = () => {
   ];
 
   const UserTable = ({ showRole = false }: { showRole?: boolean }) => (
-    <table className="w-full">
+    <div className="overflow-x-auto min-h-[360px]">
+      <table className="w-full table-fixed min-w-[980px]">
+        <colgroup>
+          <col className="w-[28%]" />
+          <col className="w-[24%]" />
+          <col className="w-[14%]" />
+          <col className="w-[12%]" />
+          <col className="w-[12%]" />
+          <col className="w-[10%]" />
+        </colgroup>
       <thead className="bg-muted/60 border-b border-border">
         <tr>
           <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Người dùng</th>
@@ -539,14 +565,14 @@ const Users = () => {
                 <div className="h-9 w-9 rounded-full bg-primary/10 flex items-center justify-center shrink-0">
                   <span className="text-sm font-semibold text-primary">{user.fullName?.charAt(0)?.toUpperCase() ?? "?"}</span>
                 </div>
-                <div>
-                  <p className="font-medium text-foreground leading-tight">{user.fullName}</p>
-                  <p className="text-xs text-muted-foreground">{user.username}</p>
+                <div className="min-w-0">
+                  <p className="font-medium text-foreground leading-tight truncate" title={user.fullName}>{user.fullName}</p>
+                  <p className="text-xs text-muted-foreground truncate" title={user.username}>{user.username}</p>
                 </div>
               </div>
             </td>
-            <td className="p-4 text-sm text-muted-foreground">{user.email}</td>
-            <td className="p-4 text-sm text-muted-foreground">{user.phoneNumber || "—"}</td>
+            <td className="p-4 text-sm text-muted-foreground truncate" title={user.email}>{user.email}</td>
+            <td className="p-4 text-sm text-muted-foreground truncate" title={user.phoneNumber || "—"}>{user.phoneNumber || "—"}</td>
             {showRole && (
               <td className="p-4 text-center">
                 <span className={cn("inline-flex px-2.5 py-1 rounded-full text-xs font-medium", getRoleStyle(user.role))}>
@@ -570,11 +596,20 @@ const Users = () => {
           </tr>
         ))}
       </tbody>
-    </table>
+      </table>
+    </div>
   );
 
   const ChildTable = () => (
-    <table className="w-full">
+    <div className="overflow-x-auto min-h-[360px]">
+      <table className="w-full table-fixed min-w-[980px]">
+        <colgroup>
+          <col className="w-[14%]" />
+          <col className="w-[22%]" />
+          <col className="w-[24%]" />
+          <col className="w-[24%]" />
+          <col className="w-[16%]" />
+        </colgroup>
       <thead className="bg-muted/60 border-b border-border">
         <tr>
           <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Device ID</th>
@@ -593,9 +628,9 @@ const Users = () => {
           return (
             <tr key={d.deviceId} className="hover:bg-muted/40 transition-colors">
               <td className="p-4 text-sm font-medium text-foreground">{d.deviceId}</td>
-              <td className="p-4 text-sm text-foreground">{childName}</td>
-              <td className="p-4 text-sm text-muted-foreground">{d.deviceName}</td>
-              <td className="p-4 text-sm font-medium text-foreground">{parentLabel}</td>
+              <td className="p-4 text-sm text-foreground truncate" title={childName}>{childName}</td>
+              <td className="p-4 text-sm text-muted-foreground truncate" title={d.deviceName}>{d.deviceName}</td>
+              <td className="p-4 text-sm font-medium text-foreground truncate" title={parentLabel}>{parentLabel}</td>
               <td className="p-4 text-center">
                 <span className={cn("inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium",
                   d.isLocked ? "bg-orange-50 text-orange-600 border border-orange-200" : "bg-emerald-50 text-emerald-600 border border-emerald-200"
@@ -608,7 +643,8 @@ const Users = () => {
           );
         })}
       </tbody>
-    </table>
+      </table>
+    </div>
   );
 
   const EmptyState = ({ icon: Icon, title }: { icon: React.ElementType; title: string }) => (
@@ -683,11 +719,24 @@ const Users = () => {
             <button className="px-4 py-2 border border-input rounded-lg hover:bg-muted transition flex items-center gap-2 text-sm text-foreground">
               <Filter className="h-4 w-4" />Lọc
             </button>
+            <button
+              onClick={() => fetchUsers(activeTab, true)}
+              disabled={isLoading}
+              className={cn(
+                "px-4 py-2 border rounded-lg transition flex items-center gap-2 text-sm",
+                isLoading
+                  ? "border-input text-muted-foreground opacity-60"
+                  : "border-input hover:bg-muted text-foreground"
+              )}
+            >
+              <RotateCcw className={cn("h-4 w-4", isLoading && "animate-spin")} />
+              Làm mới
+            </button>
           </div>
         </div>
 
         {/* Tables */}
-        <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden">
+        <div className="bg-card rounded-xl shadow-sm border border-border overflow-hidden min-h-[420px]">
           {activeTab === "parents" && (isLoading ? <LoadingState /> : filteredUsers.length === 0 ? <EmptyState icon={UsersIcon} title="Không có phụ huynh nào" /> : <UserTable showRole />)}
           {activeTab === "children" && (isLoading ? <LoadingState /> : filteredChildren.length === 0 ? <EmptyState icon={Baby} title="Không có trẻ em nào" /> : <ChildTable />)}
         </div>
@@ -774,10 +823,6 @@ const Users = () => {
                         <span className={cn("h-1.5 w-1.5 rounded-full", selectedUser.isDeleted ? "bg-red-500" : "bg-emerald-500")} />
                         {selectedUser.isDeleted ? "Đã xóa" : "Hoạt động"}
                       </span>
-                    </div>
-                    <div className="bg-muted/40 rounded-lg px-3 py-2.5">
-                      <p className="text-xs text-muted-foreground mb-0.5">Ngày tạo</p>
-                      <p className="text-sm font-medium text-foreground">{formatDate(selectedUser.createdAt)}</p>
                     </div>
                     <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                       <p className="text-xs text-muted-foreground mb-0.5">User ID</p>

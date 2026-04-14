@@ -1,5 +1,5 @@
 import { AdminLayout } from "@/components/layout/AdminLayout";
-import { TrendingUp, DollarSign, ChevronDown, Check } from "lucide-react";
+import { TrendingUp, DollarSign, ChevronDown, Check, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useEffect, useState, useRef, useCallback } from "react";
 import { useToast } from "@/hooks/use-toast";
@@ -30,8 +30,9 @@ const PLAN_FILTERS = [
   { val: "daily",   label: "Gói Ngày",    dot: "bg-orange-400"   },
   { val: "weekly",  label: "Gói Tuần",    dot: "bg-blue-400"     },
   { val: "monthly", label: "Gói Tháng",   dot: "bg-emerald-500"  },
-  { val: "other",   label: "Khác",        dot: "bg-slate-400"    },
 ];
+
+const SUPPORTED_PLAN_KEYS = new Set(["daily", "weekly", "monthly"]);
 
 // Reusable dropdown component
 function Dropdown({
@@ -191,24 +192,25 @@ const Revenue = () => {
       const list = await paymentService.getPayments();
       const success = list.filter((p) => (p.status ?? "").toLowerCase() === "success");
       const successWithValidCode = success.filter((p) => !!getValidTransactionCode(p));
-      const total = successWithValidCode.reduce((sum, p) => sum + getAmount(p), 0);
+      const successSupportedPlans = successWithValidCode.filter((p) => SUPPORTED_PLAN_KEYS.has(getPlanKey(p)));
+      const total = successSupportedPlans.reduce((sum, p) => sum + getAmount(p), 0);
       setTotalRevenue(total);
 
       const map: Record<string, PlanStat> = {
         daily:   { key: "daily",   ...PLAN_META.daily,   revenue: 0, count: 0 },
         weekly:  { key: "weekly",  ...PLAN_META.weekly,  revenue: 0, count: 0 },
         monthly: { key: "monthly", ...PLAN_META.monthly, revenue: 0, count: 0 },
-        other:   { key: "other",   ...PLAN_META.other,   revenue: 0, count: 0 },
       };
-      for (const p of successWithValidCode) {
+      for (const p of successSupportedPlans) {
         const k = getPlanKey(p);
-        const bucket = map[k] ?? map.other;
+        const bucket = map[k];
+        if (!bucket) continue;
         bucket.revenue += getAmount(p);
         bucket.count += 1;
       }
       setPlanStats(Object.values(map));
 
-      const recent = [...successWithValidCode]
+      const recent = [...successSupportedPlans]
         .sort((a, b) => new Date(b.paidAt ?? b.createdAt ?? 0).getTime() - new Date(a.paidAt ?? a.createdAt ?? 0).getTime())
         ;
       setRecentPayments(recent);
@@ -360,6 +362,19 @@ const Revenue = () => {
             <div className="flex items-center gap-3">
               <Dropdown value={planFilter} onChange={setPlanFilter} options={PLAN_FILTERS} />
               <Dropdown value={monthFilter} onChange={setMonthFilter} options={monthOptions} />
+              <button
+                onClick={() => fetchAll({ showLoading: true, showErrorToast: true })}
+                disabled={loading}
+                className={cn(
+                  "px-3 py-2 rounded-lg border text-sm transition flex items-center gap-2",
+                  loading
+                    ? "border-input text-muted-foreground opacity-60"
+                    : "border-input text-foreground hover:bg-muted"
+                )}
+              >
+                <RotateCcw className={cn("h-4 w-4", loading && "animate-spin")} />
+                Làm mới
+              </button>
               <button
                 onClick={handleExportExcel}
                 disabled={loading || filteredPayments.length === 0}

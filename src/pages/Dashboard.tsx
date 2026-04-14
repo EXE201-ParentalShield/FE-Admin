@@ -5,12 +5,14 @@ import {
   DollarSign,
   TrendingUp,
   Award,
+  Search,
+  X,
   BarChart2,
   LayoutDashboard,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useToast } from "@/hooks/use-toast";
 import { paymentService, type Payment } from "@/services/paymentService";
 import { userService } from "@/services/userService";
@@ -42,6 +44,15 @@ interface PlanStat {
   emoji: string;
 }
 
+interface ActiveSubscriptionItem {
+  userId: number;
+  parentName: string;
+  planLabel: string;
+  planKey: string;
+  expiresAt: number;
+  durationMs: number;
+}
+
 // ─── Plan classifier ──────────────────────────────────────────────────────────
 function getPlanKey(p: Payment): string {
   const raw = ((p.description ?? "") + " " + (p.plan ?? "")).toLowerCase();
@@ -61,6 +72,8 @@ const PLAN_META: Record<string, Omit<PlanStat, "revenue" | "count">> = {
   monthly: { label: "Gói Tháng", emoji: "💎", color: "text-emerald-600", bgColor: "bg-emerald-50", borderColor: "border-emerald-300" },
   other:   { label: "Khác",      emoji: "🔘", color: "text-slate-600",   bgColor: "bg-slate-50",   borderColor: "border-slate-300"   },
 };
+
+const SUPPORTED_PLAN_KEYS = new Set(["daily", "weekly", "monthly"]);
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 const fmt = (n: number) =>
@@ -98,6 +111,42 @@ const getPlanDurationDays = (p: Payment): number => {
   if (key === "weekly") return 7;
   if (key === "monthly") return 30;
   return 0;
+};
+
+const getPlanDurationDaysByKey = (key: string): number => {
+  if (key === "daily") return 1;
+  if (key === "weekly") return 7;
+  if (key === "monthly") return 30;
+  return 1;
+};
+
+const getPlanLabel = (key: string): string => {
+  if (key === "daily") return "Gói Ngày";
+  if (key === "weekly") return "Gói Tuần";
+  if (key === "monthly") return "Gói Tháng";
+  return "Gói Khác";
+};
+
+const toVietnamesePlanLabel = (value?: string): string => {
+  const raw = String(value ?? "").trim().toLowerCase();
+  if (raw.includes("gói ngày") || raw.includes("daily")) return "Gói Ngày";
+  if (raw.includes("gói tuần") || raw.includes("weekly")) return "Gói Tuần";
+  if (raw.includes("gói tháng") || raw.includes("monthly")) return "Gói Tháng";
+  return "Gói Khác";
+};
+
+const getRemainingTimeLabel = (expiryMs: number, nowMs: number = Date.now()): string => {
+  const diff = expiryMs - nowMs;
+  if (diff <= 0) return "Đã hết hạn";
+
+  const oneDay = 24 * 60 * 60 * 1000;
+  if (diff < oneDay) {
+    const hours = Math.ceil(diff / (60 * 60 * 1000));
+    return `${hours} giờ`;
+  }
+
+  const days = Math.ceil(diff / oneDay);
+  return `${days} ngày`;
 };
 
 // ─── Build monthly revenue data ───────────────────────────────────────────────
@@ -187,10 +236,12 @@ const MonthlyRevenueChart = ({
 
   const currentRevenue = chartData[chartData.length - 1]?.revenue ?? 0;
   const previousRevenue = chartData[chartData.length - 2]?.revenue ?? 0;
-  const growth =
-    previousRevenue > 0
-      ? (((currentRevenue - previousRevenue) / previousRevenue) * 100).toFixed(1)
-      : null;
+  const growthValue = previousRevenue > 0
+    ? ((currentRevenue - previousRevenue) / previousRevenue) * 100
+    : currentRevenue > 0
+    ? 100
+    : 0;
+  const growthText = growthValue.toFixed(1);
 
   const summaryData = periodMode === "month"
     ? monthlyData.slice(-4).map((m) => ({ label: m.month, revenue: m.revenue, count: m.count }))
@@ -230,17 +281,19 @@ const MonthlyRevenueChart = ({
               Theo ngày
             </button>
           </div>
-          {!loading && growth !== null && (
+          {!loading && (
             <div
               className={cn(
-                "flex items-center gap-1 text-sm font-semibold px-3 py-1.5 rounded-full",
-                Number(growth) >= 0
+                "flex items-center gap-1 text-sm font-semibold px-3 py-1.5 rounded-full min-w-[215px] justify-center",
+                growthValue > 0
                   ? "bg-emerald-50 text-emerald-600 border border-emerald-200"
-                  : "bg-red-50 text-red-600 border border-red-200"
+                  : growthValue < 0
+                  ? "bg-red-50 text-red-600 border border-red-200"
+                  : "bg-slate-50 text-slate-600 border border-slate-200"
               )}
             >
               <TrendingUp className="h-4 w-4" />
-              {Number(growth) >= 0 ? "+" : ""}{growth}% so với {periodMode === "month" ? "tháng trước" : "ngày trước"}
+              {growthValue > 0 ? "+" : ""}{growthText}% so với {periodMode === "month" ? "tháng trước" : "ngày trước"}
             </div>
           )}
         </div>
@@ -343,13 +396,21 @@ const ChartView = ({
   childrenCount: number;
   devicesCount: number;
 }) => {
-  const revenueData = planStats
-    .filter((p) => p.label !== PLAN_META.other.label)
-    .map((p) => ({
-      name: p.label,
-      "Doanh thu": p.revenue,
-      "Giao dịch": p.count,
-    }));
+  const planLegendItems = [
+    { key: "monthly", label: PLAN_META.monthly.label, color: CHART_COLORS[0] },
+    { key: "weekly", label: PLAN_META.weekly.label, color: CHART_COLORS[1] },
+    { key: "daily", label: PLAN_META.daily.label, color: CHART_COLORS[2] },
+  ] as const;
+
+  const revenueData = planLegendItems.map((item) => {
+    const stat = planStats.find((p) => p.label === item.label);
+    return {
+      name: item.label,
+      "Doanh thu": stat?.revenue ?? 0,
+      "Giao dịch": stat?.count ?? 0,
+      barColor: item.color,
+    };
+  });
 
   const managedProfilesCount = Math.max(childrenCount, devicesCount);
   const userPieData = [
@@ -400,14 +461,24 @@ const ChartView = ({
                 borderRadius: "8px",
               }}
             />
-            <Legend />
             <Bar dataKey="Doanh thu" radius={[6, 6, 0, 0]}>
-              {revenueData.map((_, i) => (
-                <Cell key={i} fill={CHART_COLORS[i % CHART_COLORS.length]} />
+              {revenueData.map((entry, i) => (
+                <Cell key={i} fill={entry.barColor} />
               ))}
             </Bar>
           </BarChart>
         </ResponsiveContainer>
+        <div className="mt-3 flex items-center justify-center gap-6 text-sm">
+          {planLegendItems.map((item) => (
+            <div key={item.key} className="flex items-center gap-2 text-foreground">
+              <span
+                className="w-3 h-3 rounded-sm"
+                style={{ backgroundColor: item.color }}
+              />
+              <span>{item.label}</span>
+            </div>
+          ))}
+        </div>
       </div>
 
       {/* Monthly Revenue Chart */}
@@ -505,6 +576,18 @@ const Dashboard = () => {
   const [userMap, setUserMap] = useState<Record<number, string>>({});
   const [topPlan, setTopPlan] = useState<PlanStat | null>(null);
   const [totalSuccessCount, setTotalSuccessCount] = useState(0);
+  const [activeSubscriptionItems, setActiveSubscriptionItems] = useState<ActiveSubscriptionItem[]>([]);
+  const [isActiveSubModalOpen, setIsActiveSubModalOpen] = useState(false);
+  const [clockTick, setClockTick] = useState(Date.now());
+  const [subscriptionSearch, setSubscriptionSearch] = useState("");
+  const [subscriptionPlanFilter, setSubscriptionPlanFilter] = useState<"all" | "daily" | "weekly" | "monthly">("all");
+
+  useEffect(() => {
+    if (!isActiveSubModalOpen) return;
+    setClockTick(Date.now());
+    const id = window.setInterval(() => setClockTick(Date.now()), 60 * 1000);
+    return () => window.clearInterval(id);
+  }, [isActiveSubModalOpen]);
 
   useEffect(() => {
     const fetchPayments = async () => {
@@ -516,15 +599,17 @@ const Dashboard = () => {
           (p) => (p.status ?? "").toLowerCase() === "success"
         );
         const successWithValidCode = success.filter((p) => !!getValidTransactionCode(p));
+        const successSupportedPlans = successWithValidCode.filter((p) => SUPPORTED_PLAN_KEYS.has(getPlanKey(p)));
 
         const map: Record<string, PlanStat> = {};
-        for (const key of Object.keys(PLAN_META)) {
+        for (const key of ["daily", "weekly", "monthly"]) {
           map[key] = { ...PLAN_META[key], revenue: 0, count: 0 };
         }
 
-        for (const p of successWithValidCode) {
+        for (const p of successSupportedPlans) {
           const key = getPlanKey(p);
-          const bucket = map[key] ?? map["other"];
+          const bucket = map[key];
+          if (!bucket) continue;
           bucket.revenue += getAmount(p);
           bucket.count += 1;
         }
@@ -533,7 +618,7 @@ const Dashboard = () => {
           .filter((s) => s.count > 0)
           .sort((a, b) => b.revenue - a.revenue);
 
-        const total = successWithValidCode.reduce((sum, p) => sum + getAmount(p), 0);
+        const total = successSupportedPlans.reduce((sum, p) => sum + getAmount(p), 0);
         const topByCount =
           Object.values(map)
             .filter((s) => s.count > 0)
@@ -542,13 +627,13 @@ const Dashboard = () => {
         setTotalRevenue(total);
         setPlanStats(sorted);
         setTopPlan(topByCount);
-        setTotalSuccessCount(successWithValidCode.length);
-        setAllSuccessPayments(successWithValidCode);
+        setTotalSuccessCount(successSupportedPlans.length);
+        setAllSuccessPayments(successSupportedPlans);
 
         // Active subscriptions = users having at least one unexpired successful transaction.
         const now = Date.now();
-        const activeByUser = new Map<number, number>();
-        for (const p of successWithValidCode) {
+        const activeByUser = new Map<number, { expiry: number; planKey: string }>();
+        for (const p of successSupportedPlans) {
           if (typeof p.userId !== "number") continue;
           const paidDate = getPaymentDate(p);
           if (!paidDate) continue;
@@ -558,13 +643,15 @@ const Dashboard = () => {
           const expiry = paidDate.getTime() + durationDays * 24 * 60 * 60 * 1000;
           if (expiry <= now) continue;
 
-          const prev = activeByUser.get(p.userId) ?? 0;
-          if (expiry > prev) activeByUser.set(p.userId, expiry);
+          const prev = activeByUser.get(p.userId);
+          if (!prev || expiry > prev.expiry) {
+            activeByUser.set(p.userId, { expiry, planKey: getPlanKey(p) });
+          }
         }
         setActiveSubscriptions(activeByUser.size);
 
         // Map user IDs to user names
-        const recent = [...successWithValidCode]
+        const recent = [...successSupportedPlans]
           .sort(
             (a, b) =>
               (getPaymentDate(b)?.getTime() ?? 0) - (getPaymentDate(a)?.getTime() ?? 0)
@@ -600,6 +687,35 @@ const Dashboard = () => {
             userService.getUsers({ role: "Parent" }),
             deviceService.getDevices(),
           ]);
+
+          const parentNameMap = new Map<number, string>();
+          for (const parent of parents) {
+            parentNameMap.set(
+              parent.userId,
+              (parent.fullName || parent.username || `Parent #${parent.userId}`).trim()
+            );
+          }
+
+          const activeItems = Array.from(activeByUser.entries())
+            .map(([userId, detail]) => ({
+              userId,
+              parentName: parentNameMap.get(userId) ?? `Parent #${userId}`,
+              planLabel: getPlanLabel(detail.planKey),
+              planKey: detail.planKey,
+              expiry: detail.expiry,
+            }))
+            .sort((a, b) => a.expiry - b.expiry)
+            .map(({ userId, parentName, planLabel, planKey, expiry }) => ({
+              userId,
+              parentName,
+              planLabel,
+              planKey,
+              expiresAt: expiry,
+              durationMs: getPlanDurationDaysByKey(planKey) * 24 * 60 * 60 * 1000,
+            }));
+
+          setActiveSubscriptionItems(activeItems);
+
           const children = devices.length;
           setParentCount(parents.length);
           setChildrenCount(children);
@@ -625,6 +741,15 @@ const Dashboard = () => {
 
     fetchPayments();
   }, [toast]);
+
+  const displayedActiveSubscriptions = useMemo(() => {
+    const q = subscriptionSearch.trim().toLowerCase();
+    return activeSubscriptionItems.filter((item) => {
+      if (subscriptionPlanFilter !== "all" && item.planKey !== subscriptionPlanFilter) return false;
+      if (q && !item.parentName.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [activeSubscriptionItems, subscriptionPlanFilter, subscriptionSearch]);
 
   return (
     <AdminLayout>
@@ -678,7 +803,27 @@ const Dashboard = () => {
                 change="+15%"
                 color="bg-secondary"
               />
-              <StatCard icon={Award}      title="Subscription hoạt động"    value={activeSubscriptions.toLocaleString()} color="bg-orange-500" />
+              <div className="bg-card p-6 rounded-xl shadow-sm border border-border">
+                <div className="flex items-center justify-between mb-4">
+                  <div className={cn("p-3 rounded-lg", "bg-orange-500")}>
+                    <Award className="h-6 w-6 text-white" />
+                  </div>
+                  <button
+                    onClick={() => setIsActiveSubModalOpen(true)}
+                    disabled={loading || activeSubscriptionItems.length === 0}
+                    className={cn(
+                      "px-2.5 py-1.5 border rounded-lg text-xs font-medium transition",
+                      loading || activeSubscriptionItems.length === 0
+                        ? "border-input text-muted-foreground opacity-60"
+                        : "border-input text-foreground hover:bg-muted"
+                    )}
+                  >
+                    Xem
+                  </button>
+                </div>
+                <h3 className="text-muted-foreground text-sm font-medium">Subscription hoạt động</h3>
+                <p className="text-2xl font-bold text-foreground mt-1">{activeSubscriptions.toLocaleString()}</p>
+              </div>
             </div>
 
             {/* Top Plan */}
@@ -858,6 +1003,154 @@ const Dashboard = () => {
           />
         )}
       </div>
+
+      {isActiveSubModalOpen && (
+        <div
+          className="fixed inset-0 z-50 bg-black/45 flex items-center justify-center p-4 animate-[fadeIn_140ms_ease-out]"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsActiveSubModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-3xl bg-card rounded-[20px] border border-border/70 shadow-[0_14px_34px_rgba(2,8,23,0.18)] overflow-hidden animate-[modalIn_170ms_ease-out] will-change-transform"
+            style={{ fontFamily: "Inter, 'SF Pro Display', system-ui, sans-serif" }}
+          >
+            <div className="flex items-start justify-between px-6 py-5 border-b border-border/80 bg-gradient-to-b from-muted/40 to-transparent">
+              <div className="flex items-center gap-3">
+                <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center">
+                  <Award className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-semibold text-foreground">Subscription đang hoạt động</h2>
+                  <p className="text-sm text-muted-foreground mt-0.5">Danh sách phụ huynh và gói hiện tại</p>
+                </div>
+              </div>
+              <button
+                onClick={() => setIsActiveSubModalOpen(false)}
+                className="p-2 rounded-lg hover:bg-muted text-muted-foreground transition-colors"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="p-5 border-b border-border/70">
+              <div className="flex flex-col sm:flex-row gap-3 sm:items-center sm:justify-between">
+                <div className="relative w-full sm:max-w-xs">
+                  <Search className="h-4 w-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    value={subscriptionSearch}
+                    onChange={(e) => setSubscriptionSearch(e.target.value)}
+                    placeholder="Tìm tên phụ huynh"
+                    className="w-full h-10 pl-9 pr-3 rounded-xl border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                </div>
+                <div className="flex items-center gap-3">
+                  <select
+                    value={subscriptionPlanFilter}
+                    onChange={(e) => setSubscriptionPlanFilter(e.target.value as "all" | "daily" | "weekly" | "monthly")}
+                    className="h-10 px-3 rounded-xl border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  >
+                    <option value="all">Tất cả gói</option>
+                    <option value="daily">Gói Ngày</option>
+                    <option value="weekly">Gói Tuần</option>
+                    <option value="monthly">Gói Tháng</option>
+                  </select>
+                  <span className="text-sm text-muted-foreground whitespace-nowrap">
+                    {displayedActiveSubscriptions.length} người dùng đang hoạt động
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <div className="p-5 max-h-[65vh] overflow-y-auto space-y-3 [&::-webkit-scrollbar]:w-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-border [&::-webkit-scrollbar-track]:bg-transparent">
+              {displayedActiveSubscriptions.length === 0 ? (
+                <p className="text-sm text-muted-foreground">Không tìm thấy subscription đang hoạt động.</p>
+              ) : (
+                displayedActiveSubscriptions.map((item) => {
+                  const remainingMs = Math.max(0, item.expiresAt - clockTick);
+                  const oneHour = 60 * 60 * 1000;
+                  const oneDay = 24 * oneHour;
+                  const isUrgent = remainingMs < 3 * oneHour || remainingMs < 2 * oneDay;
+                  const isMedium = !isUrgent && remainingMs < 5 * oneDay;
+                  const progressPct = Math.max(0, Math.min(100, (remainingMs / Math.max(item.durationMs, 1)) * 100));
+
+                  const planBadgeClass =
+                    item.planKey === "daily"
+                      ? "bg-blue-50 text-blue-700 border-blue-200"
+                      : item.planKey === "weekly"
+                      ? "bg-violet-50 text-violet-700 border-violet-200"
+                      : item.planKey === "monthly"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-50 text-slate-700 border-slate-200";
+
+                  const remainingBadgeClass = isUrgent
+                    ? "bg-red-50 text-red-700 border-red-200"
+                    : isMedium
+                    ? "bg-orange-50 text-orange-700 border-orange-200"
+                    : "bg-emerald-50 text-emerald-700 border-emerald-200";
+
+                  const progressClass = isUrgent
+                    ? "bg-red-500"
+                    : isMedium
+                    ? "bg-orange-500"
+                    : "bg-emerald-500";
+
+                  const initial = (item.parentName?.trim().charAt(0) || "U").toUpperCase();
+
+                  return (
+                    <div
+                      key={item.userId}
+                      className="rounded-2xl border border-border/80 bg-background/80 p-4 hover:bg-muted/40 hover:shadow-sm transition-[background-color,box-shadow] duration-150"
+                    >
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="h-10 w-10 rounded-full bg-primary/10 text-primary font-semibold flex items-center justify-center shrink-0">
+                            {initial}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold text-foreground truncate" title={item.parentName}>
+                              {item.parentName}
+                            </p>
+                            <p className="text-xs text-muted-foreground">Phụ huynh #{item.userId}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className={cn("px-2.5 py-1 rounded-full border text-xs font-medium", planBadgeClass)}>
+                            {toVietnamesePlanLabel(item.planLabel || item.planKey)}
+                          </span>
+                          <span className={cn("px-2.5 py-1 rounded-full border text-xs font-medium", remainingBadgeClass)}>
+                            Còn {getRemainingTimeLabel(item.expiresAt, clockTick)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-3">
+                        <div className="h-1.5 w-full rounded-full bg-muted overflow-hidden">
+                          <div
+                            className={cn("h-full rounded-full", progressClass)}
+                            style={{ width: `${progressPct}%` }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+      <style>{`
+        @keyframes fadeIn {
+          from { opacity: 0; }
+          to { opacity: 1; }
+        }
+        @keyframes modalIn {
+          from { opacity: 0; transform: translateY(8px) scale(0.98); }
+          to { opacity: 1; transform: translateY(0) scale(1); }
+        }
+      `}</style>
     </AdminLayout>
   );
 };

@@ -38,27 +38,6 @@ const getDeviceIcon = (deviceType: string) => {
   }
 };
 
-const getBatteryColor = (level?: number) => {
-  if (!level && level !== 0) return "text-muted-foreground";
-  if (level > 50) return "text-emerald-600";
-  if (level > 20) return "text-yellow-600";
-  return "text-red-600";
-};
-
-const getBatteryBarColor = (level?: number) => {
-  if (!level && level !== 0) return "bg-gray-300";
-  if (level > 50) return "bg-emerald-500";
-  if (level > 20) return "bg-yellow-500";
-  return "bg-red-500";
-};
-
-const getStorageBarColor = (pct?: number) => {
-  if (!pct && pct !== 0) return "bg-blue-400";
-  if (pct > 80) return "bg-red-500";
-  if (pct > 60) return "bg-yellow-500";
-  return "bg-blue-500";
-};
-
 const formatDate = (dateStr?: string | null) => {
   if (!dateStr) return "N/A";
   const date = new Date(dateStr);
@@ -531,7 +510,14 @@ const Devices = () => {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full">
+              <table className="w-full table-fixed min-w-[920px]">
+                <colgroup>
+                  <col className="w-[40%]" />
+                  <col className="w-[14%]" />
+                  <col className="w-[22%]" />
+                  <col className="w-[12%]" />
+                  <col className="w-[12%]" />
+                </colgroup>
                 <thead className="bg-muted/60 border-b border-border">
                   <tr>
                     <th className="text-left p-4 text-xs font-semibold text-muted-foreground uppercase tracking-wider">Thiết bị</th>
@@ -554,8 +540,8 @@ const Devices = () => {
                             )}>
                               <DevIcon className={cn("h-4 w-4", device.isLocked ? "text-orange-600" : "text-primary")} />
                             </div>
-                            <div>
-                              <p className="font-medium text-foreground leading-tight">{device.deviceName}</p>
+                            <div className="min-w-0">
+                              <p className="font-medium text-foreground leading-tight truncate" title={device.deviceName}>{device.deviceName}</p>
                               <p className="text-xs text-muted-foreground font-mono">#{device.deviceId}</p>
                             </div>
                           </div>
@@ -690,34 +676,6 @@ const Devices = () => {
                           {getStatusLabel(selectedDevice.status, selectedDevice.isLocked)}
                         </span>
                       </div>
-
-                      {selectedDevice.batteryLevel !== undefined && (
-                        <div className="bg-muted/40 rounded-lg px-3 py-2.5">
-                          <p className="text-xs text-muted-foreground mb-1">Pin</p>
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                              <div className={cn("h-full rounded-full", getBatteryBarColor(selectedDevice.batteryLevel))}
-                                style={{ width: `${selectedDevice.batteryLevel}%` }} />
-                            </div>
-                            <span className={cn("text-xs font-semibold", getBatteryColor(selectedDevice.batteryLevel))}>
-                              {selectedDevice.batteryLevel}%
-                            </span>
-                          </div>
-                        </div>
-                      )}
-
-                      {selectedDevice.storageUsage !== undefined && (
-                        <div className="bg-muted/40 rounded-lg px-3 py-2.5">
-                          <p className="text-xs text-muted-foreground mb-1">Bộ nhớ đã dùng</p>
-                          <div className="flex items-center gap-2">
-                            <div className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
-                              <div className={cn("h-full rounded-full", getStorageBarColor(selectedDevice.storageUsage))}
-                                style={{ width: `${selectedDevice.storageUsage}%` }} />
-                            </div>
-                            <span className="text-xs font-semibold text-muted-foreground">{selectedDevice.storageUsage}%</span>
-                          </div>
-                        </div>
-                      )}
 
                       <div className="bg-muted/40 rounded-lg px-3 py-2.5">
                         <p className="text-xs text-muted-foreground mb-0.5">Lần cuối online</p>
