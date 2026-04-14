@@ -609,7 +609,7 @@ const Devices = () => {
             <p className="text-xs text-muted-foreground">
               Hiển thị {paginatedDevices.length} / {filteredDevices.length} thiết bị
             </p>
-            <div className="flex gap-1.5">
+            <div className="flex items-center gap-2">
               <button
                 onClick={() => setPage(p => Math.max(1, p - 1))}
                 disabled={page === 1}
@@ -617,19 +617,11 @@ const Devices = () => {
                   page === 1 ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
                 )}
               >
-                Trước
+                &lt;
               </button>
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setPage(n)}
-                  className={cn("px-3 py-1.5 border rounded-lg text-sm transition",
-                    page === n ? "bg-primary text-primary-foreground border-primary" : "border-input hover:bg-muted text-foreground"
-                  )}
-                >
-                  {n}
-                </button>
-              ))}
+              <span className="text-sm font-medium text-foreground min-w-[72px] text-center">
+                {page} / {totalPages}
+              </span>
               <button
                 onClick={() => setPage(p => Math.min(totalPages, p + 1))}
                 disabled={page === totalPages}
@@ -637,7 +629,7 @@ const Devices = () => {
                   page === totalPages ? "border-input text-muted-foreground opacity-60" : "border-input hover:bg-muted text-foreground"
                 )}
               >
-                Sau
+                &gt;
               </button>
             </div>
           </div>
